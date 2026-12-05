@@ -658,6 +658,26 @@ function NS.RunSelfTests()
     AssertEq("Timbits history kept 3 real points", #mockLogoutMkt.charGold.Timbits.history, 3)
     AssertEq("Brand-new 0c alt history preserved", #mockLogoutMkt.charGold.NewAlt.history, 2)
 
+    -- 24. Full AH Scan (ReplicateItems) Bucket Commit & Order-Book Aggregation
+    local mockFullKey = "__FMW_TEST_FULLSCAN__"
+    local repEntries = {
+        { price = 100, qty = 20 },
+        { price = 105, qty = 30 },
+        { price = 150, qty = 50 },
+    }
+    local okCommit = NS.Scanner:CommitReplicateBucket(99955, repEntries, { name = "Test Replicate Herb", quality = 1, icon = 134400 }, baseNow, mockFullKey)
+    local mockFullMkt = NS.DB:GetMarket(mockFullKey)
+    local repHist = mockFullMkt and mockFullMkt.history and mockFullMkt.history[99955]
+    AssertTrue("Replicate bucket committed snapshot", okCommit == true and repHist ~= nil)
+    AssertEq("Replicate bucket min price is 100c", repHist and repHist.intraday[#repHist.intraday][2], 100)
+    AssertEq("Replicate bucket total qty is 100", repHist and repHist.intraday[#repHist.intraday][5], 100)
+    AssertEq("Replicate bucket Dip Wall (+10%) qty is 50", repHist and repHist.orderBook and repHist.orderBook.wallQty, 50)
+    AssertEq("Replicate bucket Dip Wall nextPrice is 150c", repHist and repHist.orderBook and repHist.orderBook.nextPrice, 150)
+    AssertEq("Replicate bucket saved item name", repHist and repHist.name, "Test Replicate Herb")
+    if ForeverMarketWatchDB and ForeverMarketWatchDB.markets then
+        ForeverMarketWatchDB.markets[mockFullKey] = nil
+    end
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then

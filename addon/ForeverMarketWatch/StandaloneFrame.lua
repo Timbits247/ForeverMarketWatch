@@ -258,6 +258,8 @@ local function HandleSlashCommand(msg)
         Standalone:Toggle()
     elseif cmd == "scan" then
         NS.Scanner:StartWatchlistScan(false)
+    elseif cmd == "fullscan" or cmd == "full" then
+        NS.Scanner:StartFullScan()
     elseif cmd == "stop" then
         NS.Scanner:StopScan("USER_STOP")
     elseif cmd == "seed" then
@@ -304,7 +306,7 @@ local function HandleSlashCommand(msg)
             NS.RunSelfTests()
         end
     else
-        NS.Print("Commands: /fmw (toggle), /fmw scan, /fmw add <name|link|id>, /fmw seed, /fmw repair (recalc ledger), /fmw demo, /fmw test")
+        NS.Print("Commands: /fmw (toggle), /fmw fullscan, /fmw scan, /fmw add <name|link|id>, /fmw seed, /fmw repair, /fmw demo, /fmw test")
     end
 end
 

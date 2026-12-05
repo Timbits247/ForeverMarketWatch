@@ -29,6 +29,15 @@ local pendingOwnedPriceScan = false
 local ITEM_TIMEOUT_SECONDS = 4.0
 local MAX_RETRIES_PER_ITEM = 1
 local AUTO_SCAN_DELAY_SECONDS = 1.5
+local FULL_SCAN_COOLDOWN_SECONDS = 900 -- Blizzard server-side 15m cooldown on C_AuctionHouse.ReplicateItems()
+local FULL_SCAN_READ_PER_FRAME = 1500
+local FULL_SCAN_AGG_PER_FRAME  = 250
+
+local fullScanActive = false
+local fullScanInitiatedByUs = false
+local fullScanState = nil
+local fullScanWaitTimer = nil
+local fullScanDriver = nil
 
 local function GetPriceSort()
     if Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price then
@@ -570,6 +579,274 @@ function Scanner:StopScan(reason)
 end
 
 --------------------------------------------------------------------------------
+-- 1-Click Full AH Scan (C_AuctionHouse.ReplicateItems — Zero-Lag Frame-Sliced)
+--------------------------------------------------------------------------------
+
+function Scanner:IsFullScanning()
+    return fullScanActive
+end
+
+function Scanner:GetFullScanCooldownRemaining()
+    local settings = NS.DB and NS.DB:GetSettings()
+    local last = (settings and tonumber(settings.lastFullScanAt)) or 0
+    if last <= 0 then return 0 end
+    local rem = FULL_SCAN_COOLDOWN_SECONDS - (time() - last)
+    return (rem > 0) and rem or 0
+end
+
+function Scanner:CanFullScan()
+    return ahOpen
+        and not NS.DB:IsDemoMode()
+        and not fullScanActive
+        and C_AuctionHouse ~= nil
+        and C_AuctionHouse.ReplicateItems ~= nil
+        and self:GetFullScanCooldownRemaining() <= 0
+end
+
+local function StopFullScanDriver()
+    fullScanWaitTimer = CancelTimer(fullScanWaitTimer)
+    if fullScanDriver then
+        fullScanDriver:SetScript("OnUpdate", nil)
+    end
+end
+
+local function AbortFullScan(reason, notify)
+    StopFullScanDriver()
+    local wasActive = fullScanActive
+    fullScanActive = false
+    fullScanInitiatedByUs = false
+    fullScanState = nil
+    if wasActive then
+        if notify and reason then
+            NS.Print(reason)
+        end
+        NS:FireCallback("FULL_SCAN_STATE_CHANGED", false, 0, nil)
+    end
+end
+
+-- Pure helper exposed for unit testing: aggregates raw replicate entries into a market DB.
+function Scanner:CommitReplicateBucket(itemID, entries, meta, scanTs, marketKeyOverride)
+    local minP, avgP, maxP, totalQty, orderBook = AggregateEntries(entries)
+    if not minP then return false end
+    local ok = NS.DB:RecordSnapshot(itemID, minP, avgP, maxP, totalQty, scanTs, false, marketKeyOverride, orderBook, true)
+    if ok and meta and meta.name and meta.name ~= "" then
+        local mkt = NS.DB:GetMarket(marketKeyOverride)
+        local hist = mkt and mkt.history and mkt.history[itemID]
+        if hist and (not hist.name or hist.name == "" or hist.name:match("^Item #%d+$")) then
+            hist.name = NS.SanitizeText(meta.name, 100)
+            if meta.quality ~= nil then hist.quality = meta.quality end
+            if meta.icon then hist.icon = meta.icon end
+        end
+    end
+    return ok
+end
+
+local function StepFullScan()
+    local st = fullScanState
+    if not st or not fullScanActive then
+        StopFullScanDriver()
+        return
+    end
+
+    if st.phase == "READ" then
+        if not ahOpen or not C_AuctionHouse or not C_AuctionHouse.GetReplicateItemInfo then
+            AbortFullScan("Full AH Scan cancelled (Auction House closed).", fullScanInitiatedByUs)
+            return
+        end
+
+        local limit = st.total
+        local stopAt = math.min(limit - 1, st.cursor + FULL_SCAN_READ_PER_FRAME - 1)
+        local byItem = st.byItem
+        local metaByItem = st.metaByItem
+        local maxCopper = NS.MAX_COPPER or 99999999999
+
+        for i = st.cursor, stopAt do
+            local name, texture, count, quality, _, _, _, _, _, buyoutPrice, _, _, _, _, _, _, itemID = C_AuctionHouse.GetReplicateItemInfo(i)
+            if itemID and itemID > 0 and count and count > 0 and buyoutPrice and buyoutPrice > 0 then
+                local unitPrice = math.floor((buyoutPrice / count) + 0.5)
+                if unitPrice > 0 and unitPrice <= maxCopper then
+                    local list = byItem[itemID]
+                    if not list then
+                        list = {}
+                        byItem[itemID] = list
+                        st.itemKeys[#st.itemKeys + 1] = itemID
+                    end
+                    list[#list + 1] = { price = unitPrice, qty = count }
+                    if name and name ~= "" and not metaByItem[itemID] then
+                        metaByItem[itemID] = { name = name, icon = texture, quality = quality }
+                    end
+                end
+            end
+        end
+
+        st.cursor = stopAt + 1
+        local frac = (limit > 0) and (0.15 + 0.45 * math.min(1, st.cursor / limit)) or 0.60
+        NS:FireCallback("FULL_SCAN_PROGRESS", frac, string.format("Reading %d%%", math.floor(frac * 100)))
+
+        if st.cursor >= limit then
+            st.phase = "AGG"
+            st.aggCursor = 1
+        end
+        return
+    end
+
+    if st.phase == "AGG" then
+        local keys = st.itemKeys
+        local totalKeys = #keys
+        local stopAt = math.min(totalKeys, st.aggCursor + FULL_SCAN_AGG_PER_FRAME - 1)
+        local byItem = st.byItem
+        local metaByItem = st.metaByItem
+        local scanTs = st.scanTs
+
+        for k = st.aggCursor, stopAt do
+            local itemID = keys[k]
+            local entries = byItem[itemID]
+            if entries and #entries > 0 then
+                if Scanner:CommitReplicateBucket(itemID, entries, metaByItem[itemID], scanTs) then
+                    st.updatedCount = st.updatedCount + 1
+                    if NS.DB:GetWatchItem(itemID) ~= nil then
+                        st.watchedUpdated = st.watchedUpdated + 1
+                    end
+                end
+            end
+            byItem[itemID] = nil
+        end
+
+        st.aggCursor = stopAt + 1
+        local frac = (totalKeys > 0) and (0.60 + 0.40 * math.min(1, (st.aggCursor - 1) / totalKeys)) or 1.0
+        NS:FireCallback("FULL_SCAN_PROGRESS", frac, string.format("Saving %d%%", math.floor(frac * 100)))
+
+        if st.aggCursor > totalKeys then
+            StopFullScanDriver()
+            local updated = st.updatedCount
+            local watched = st.watchedUpdated
+            local elapsed = math.max(0.1, (GetTime and (GetTime() - st.startedAt)) or 0.1)
+            local wasOurs = fullScanInitiatedByUs
+
+            local market = NS.DB:GetActiveMarket()
+            if market then
+                market.lastFullScan = scanTs
+            end
+
+            fullScanActive = false
+            fullScanInitiatedByUs = false
+            fullScanState = nil
+
+            NS:FireCallback("FULL_SCAN_STATE_CHANGED", false, 1, nil)
+            NS:FireCallback("DATA_UPDATED", nil, "FULL_SCAN_COMPLETE")
+
+            if updated > 0 then
+                local prefix = wasOurs and "Full AH Scan complete" or "Synced Auctionator Full Scan"
+                NS.Print(string.format("%s: updated |cFF38D972%d|r items (|cFFFFD100%d|r watched) in %.1fs.", prefix, updated, watched, elapsed))
+            elseif wasOurs then
+                NS.Print("Full AH Scan finished (0 active buyout listings returned).")
+            end
+        end
+    end
+end
+
+local function BeginReplicateRead()
+    if NS.DB:IsDemoMode() or not ahOpen then return end
+    if not C_AuctionHouse or not C_AuctionHouse.GetNumReplicateItems or not C_AuctionHouse.GetReplicateItemInfo then
+        return
+    end
+    -- Already reading/aggregating this replicate pass
+    if fullScanState and (fullScanState.phase == "READ" or fullScanState.phase == "AGG") then
+        return
+    end
+
+    fullScanWaitTimer = CancelTimer(fullScanWaitTimer)
+    local total = C_AuctionHouse.GetNumReplicateItems() or 0
+    if total <= 0 then
+        if fullScanInitiatedByUs then
+            AbortFullScan("Full AH Scan returned 0 listings (Blizzard's 15m cooldown may still be active).", true)
+        end
+        return
+    end
+
+    -- Sync shared 15m cooldown timestamp even when triggered externally (e.g. Auctionator)
+    local now = time()
+    NS.DB:GetSettings().lastFullScanAt = now
+
+    fullScanActive = true
+    fullScanState = {
+        phase          = "READ",
+        total          = total,
+        cursor         = 0,
+        byItem         = {},
+        metaByItem     = {},
+        itemKeys       = {},
+        aggCursor      = 1,
+        startedAt      = (GetTime and GetTime()) or 0,
+        scanTs         = now,
+        updatedCount   = 0,
+        watchedUpdated = 0,
+    }
+
+    NS:FireCallback("FULL_SCAN_STATE_CHANGED", true, 0.15, "Reading...")
+    if not fullScanDriver then
+        fullScanDriver = CreateFrame("Frame")
+    end
+    fullScanDriver:SetScript("OnUpdate", StepFullScan)
+end
+
+function Scanner:StartFullScan()
+    if NS.DB:IsDemoMode() then
+        NS.Print("Demo Mode is active. Run /fmw demo to exit Demo Mode before scanning live AH.")
+        return false
+    end
+    if not ahOpen then
+        NS.Print("Open the Auction House to run a Full AH Scan.")
+        return false
+    end
+    if not C_AuctionHouse or not C_AuctionHouse.ReplicateItems then
+        NS.PrintError("Full AH Scan (ReplicateItems) is unavailable on this client. Use Scan All instead.")
+        return false
+    end
+    if fullScanActive then
+        NS.Print("Full AH Scan is already in progress...")
+        return false
+    end
+
+    local rem = self:GetFullScanCooldownRemaining()
+    if rem > 0 then
+        local m = math.floor(rem / 60)
+        local s = rem % 60
+        NS.Print(string.format("Full Scan is on Blizzard's 15m cooldown (%dm %02ds left). Use Scan Targets / Scan Item anytime in between!", m, s))
+        return false
+    end
+
+    if isScanning then
+        self:StopScan("FULL_SCAN")
+    end
+
+    fullScanActive = true
+    fullScanInitiatedByUs = true
+    fullScanState = { phase = "WAIT", startedAt = (GetTime and GetTime()) or 0 }
+    NS.DB:GetSettings().lastFullScanAt = time()
+
+    NS:FireCallback("FULL_SCAN_STATE_CHANGED", true, 0.08, "Scanning...")
+    NS.Print("Full AH Scan started — downloading all live listings...")
+
+    local ok = pcall(C_AuctionHouse.ReplicateItems)
+    if not ok then
+        NS.DB:GetSettings().lastFullScanAt = 0
+        AbortFullScan("Could not initiate Full AH Scan.", true)
+        return false
+    end
+
+    fullScanWaitTimer = CancelTimer(fullScanWaitTimer)
+    if C_Timer and C_Timer.NewTimer then
+        fullScanWaitTimer = C_Timer.NewTimer(20.0, function()
+            if fullScanActive and fullScanState and fullScanState.phase == "WAIT" then
+                AbortFullScan("Full AH Scan timed out waiting for Blizzard server (another addon may have used the 15m cooldown recently).", true)
+            end
+        end)
+    end
+    return true
+end
+
+--------------------------------------------------------------------------------
 -- Quick "Buy" / Jump Directly to AH Listing
 --------------------------------------------------------------------------------
 
@@ -980,6 +1257,7 @@ eventFrame:RegisterEvent("ITEM_SEARCH_RESULTS_UPDATED")
 eventFrame:RegisterEvent("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
 eventFrame:RegisterEvent("OWNED_AUCTIONS_UPDATED")
 eventFrame:RegisterEvent("ITEM_KEY_ITEM_INFO_RECEIVED")
+eventFrame:RegisterEvent("REPLICATE_ITEM_LIST_UPDATE")
 
 if Enum and Enum.PlayerInteractionType and Enum.PlayerInteractionType.Auctioneer then
     eventFrame:RegisterEvent("PLAYER_INTERACTION_MANAGER_FRAME_SHOW")
@@ -1021,6 +1299,9 @@ local function OnAuctionHouseClosed()
     autoScanDelayTimer = CancelTimer(autoScanDelayTimer)
     if isScanning then
         FinishScan("AH_CLOSED")
+    end
+    if fullScanActive and fullScanState and fullScanState.phase ~= "AGG" then
+        AbortFullScan("Full AH Scan cancelled (Auction House closed).", fullScanInitiatedByUs)
     end
     NS:FireCallback("AH_STATE_CHANGED", false)
 end
@@ -1123,5 +1404,14 @@ eventFrame:SetScript("OnEvent", function(_, event, arg1)
         end
     elseif event == "OWNED_AUCTIONS_UPDATED" then
         ProcessOwnedAuctionsUpdate()
+    elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
+        if fullScanInitiatedByUs then
+            BeginReplicateRead()
+        elseif C_Timer and C_Timer.After then
+            -- External Full Scan (e.g. Auctionator): defer 0.08s so both addons slice smoothly
+            C_Timer.After(0.08, BeginReplicateRead)
+        else
+            BeginReplicateRead()
+        end
     end
 end)

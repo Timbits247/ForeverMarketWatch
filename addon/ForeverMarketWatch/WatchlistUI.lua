@@ -1381,9 +1381,20 @@ function UI.GetOrCreateMainView()
     profitsTabBtn:SetPoint("LEFT", ledgerTabBtn, "RIGHT", 4, 0)
     root._profitsTabBtn = profitsTabBtn
 
+    local fullScanBtn = NS.CreateButton(topNav, "Scan Now", 82, 22, true)
+    fullScanBtn:SetPoint("RIGHT", topNav, "RIGHT", -2, 0)
+    fullScanBtn:SetScript("OnClick", function()
+        if NS.Scanner and NS.Scanner.StartFullScan then
+            NS.Scanner:StartFullScan()
+        end
+    end)
+    root._fullScanBtn = fullScanBtn
+
     local navStatusTxt = topNav:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    navStatusTxt:SetPoint("RIGHT", topNav, "RIGHT", -4, 0)
+    navStatusTxt:SetPoint("LEFT", profitsTabBtn, "RIGHT", 8, 0)
+    navStatusTxt:SetPoint("RIGHT", fullScanBtn, "LEFT", -8, 0)
     navStatusTxt:SetJustifyH("RIGHT")
+    navStatusTxt:SetWordWrap(false)
     root._navStatusTxt = navStatusTxt
 
     local contentHost = CreateFrame("Frame", nil, root)
@@ -2264,6 +2275,13 @@ function UI.GetOrCreateMainView()
     NS:RegisterCallback("SCAN_PROGRESS", function(idx, total, itemID)
         UI.RefreshScanProgress(true, idx, total, itemID)
     end)
+    NS:RegisterCallback("FULL_SCAN_STATE_CHANGED", function(active, frac, label)
+        UI.RefreshFullScanButton(frac, label)
+        UI.RefreshActionButtons()
+    end)
+    NS:RegisterCallback("FULL_SCAN_PROGRESS", function(frac, label)
+        UI.RefreshFullScanButton(frac, label)
+    end)
     NS:RegisterCallback("AH_SEARCH_RESULTS", function(query, results)
         if mainView and mainView:IsShown() then
             if #results > 0 then
@@ -2449,8 +2467,48 @@ function UI.RefreshScanProgress(scanning, idx, total, itemID)
     end
 end
 
+local fullScanCdRefreshPending = false
+
+function UI.RefreshFullScanButton(progressFrac, progressLabel)
+    if not mainView or not mainView._fullScanBtn then return end
+    local btn = mainView._fullScanBtn
+    local ahOpen = NS.Scanner and NS.Scanner:IsAuctionHouseOpen()
+    local isDemo = NS.DB:IsDemoMode()
+    local fullScanning = NS.Scanner and NS.Scanner.IsFullScanning and NS.Scanner:IsFullScanning()
+    local rem = (NS.Scanner and NS.Scanner.GetFullScanCooldownRemaining and NS.Scanner:GetFullScanCooldownRemaining()) or 0
+
+    if fullScanning then
+        local txt = progressLabel
+        if not txt and progressFrac then
+            txt = string.format("Scan %d%%", math.floor(progressFrac * 100))
+        end
+        btn:SetTextLabel(txt or "Scanning...")
+        btn:SetEnabledState(false)
+        btn:SetActiveState(true)
+    elseif rem > 0 then
+        local mins = math.max(1, math.ceil(rem / 60))
+        btn:SetTextLabel(string.format("Scan (%dm)", mins))
+        btn:SetEnabledState(ahOpen and not isDemo)
+        btn:SetActiveState(false)
+        if not fullScanCdRefreshPending and C_Timer and C_Timer.After and mainView:IsShown() then
+            fullScanCdRefreshPending = true
+            C_Timer.After(15, function()
+                fullScanCdRefreshPending = false
+                if mainView and mainView:IsShown() then
+                    UI.RefreshFullScanButton()
+                end
+            end)
+        end
+    else
+        btn:SetTextLabel("Scan Now")
+        btn:SetEnabledState(ahOpen and not isDemo)
+        btn:SetActiveState(ahOpen and not isDemo)
+    end
+end
+
 function UI.RefreshActionButtons()
     if not mainView then return end
+    UI.RefreshFullScanButton()
     local ahOpen = NS.Scanner:IsAuctionHouseOpen()
     local scanning = NS.Scanner:IsScanning()
     local isDemo = NS.DB:IsDemoMode()
@@ -3235,10 +3293,16 @@ function UI.RefreshAll()
         end
     end
 
-    -- Update top status bar
+    -- Update top status bar & Full Scan button
+    UI.RefreshFullScanButton()
     if mainView._navStatusTxt then
-        local apiTs = NS.DB:GetExternalSyncTimestamp()
-        local apiTag = (apiTs > 0) and ("|cFF38D972Synced " .. NS.FormatRelativeTime(apiTs) .. "|r") or "Local"
+        local syncTs, syncLabel = NS.DB:GetLatestSyncInfo()
+        local apiTag
+        if syncTs > 0 then
+            apiTag = "|cFF38D972" .. syncLabel .. " " .. NS.FormatRelativeTime(syncTs) .. "|r"
+        else
+            apiTag = "Local"
+        end
         local modeTag = NS.DB:IsDemoMode() and "|cFFFFD100DEMO|r · " or ""
         mainView._navStatusTxt:SetText(modeTag .. NS.DB:GetActiveMarketKey() .. " · " .. apiTag)
     end

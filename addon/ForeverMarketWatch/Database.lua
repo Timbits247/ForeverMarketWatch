@@ -169,6 +169,18 @@ function DB:GetExternalSyncTimestamp()
     return 0
 end
 
+function DB:GetLatestSyncInfo()
+    local apiTs = self:GetExternalSyncTimestamp()
+    local market = self:GetActiveMarket()
+    local scanTs = (market and tonumber(market.lastFullScan)) or 0
+    if scanTs >= apiTs and scanTs > 0 then
+        return scanTs, "Live Scan"
+    elseif apiTs > 0 then
+        return apiTs, "Synced"
+    end
+    return 0, "Local"
+end
+
 function DB:MergeExternalFeed(feedOverride, marketOverride)
     if demoModeActive and not marketOverride then return 0 end
     local feed = feedOverride or NS.ExternalFeed
