@@ -30,14 +30,16 @@ local ITEM_TIMEOUT_SECONDS = 4.0
 local MAX_RETRIES_PER_ITEM = 1
 local AUTO_SCAN_DELAY_SECONDS = 1.5
 local FULL_SCAN_COOLDOWN_SECONDS = 900 -- Blizzard server-side 15m cooldown on C_AuctionHouse.ReplicateItems()
-local FULL_SCAN_READ_PER_FRAME = 1500
-local FULL_SCAN_AGG_PER_FRAME  = 250
+local FULL_SCAN_READ_PER_FRAME = 3500
+local FULL_SCAN_AGG_PER_FRAME  = 350
+local FULL_SCAN_EVENT_DEDUPE_SECONDS = 60
 
 local fullScanActive = false
 local fullScanInitiatedByUs = false
 local fullScanState = nil
 local fullScanWaitTimer = nil
 local fullScanDriver = nil
+local lastReplicateHandledAt = 0
 
 local function GetPriceSort()
     if Enum and Enum.AuctionHouseSortOrder and Enum.AuctionHouseSortOrder.Price then
@@ -750,8 +752,12 @@ local function BeginReplicateRead()
     if not C_AuctionHouse or not C_AuctionHouse.GetNumReplicateItems or not C_AuctionHouse.GetReplicateItemInfo then
         return
     end
-    -- Already reading/aggregating this replicate pass
+    -- Already reading/aggregating this replicate pass, or Blizzard fired a duplicate trailing event
     if fullScanState and (fullScanState.phase == "READ" or fullScanState.phase == "AGG") then
+        return
+    end
+    local now = time()
+    if not fullScanInitiatedByUs and (now - lastReplicateHandledAt) < FULL_SCAN_EVENT_DEDUPE_SECONDS then
         return
     end
 
@@ -765,7 +771,7 @@ local function BeginReplicateRead()
     end
 
     -- Sync shared 15m cooldown timestamp even when triggered externally (e.g. Auctionator)
-    local now = time()
+    lastReplicateHandledAt = now
     NS.DB:GetSettings().lastFullScanAt = now
 
     fullScanActive = true
@@ -837,7 +843,7 @@ function Scanner:StartFullScan()
 
     fullScanWaitTimer = CancelTimer(fullScanWaitTimer)
     if C_Timer and C_Timer.NewTimer then
-        fullScanWaitTimer = C_Timer.NewTimer(20.0, function()
+        fullScanWaitTimer = C_Timer.NewTimer(60.0, function()
             if fullScanActive and fullScanState and fullScanState.phase == "WAIT" then
                 AbortFullScan("Full AH Scan timed out waiting for Blizzard server (another addon may have used the 15m cooldown recently).", true)
             end
