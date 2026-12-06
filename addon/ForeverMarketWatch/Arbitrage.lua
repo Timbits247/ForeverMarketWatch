@@ -845,3 +845,54 @@ function Arbitrage.EvaluateAll()
 
     return results
 end
+
+-- Lookup default vendor unit price (copper) for common crafting reagents (spices, vials,
+-- threads, water, coal, fluxes) as a fallback before the player visits a merchant.
+local vendorPriceIndex = nil
+
+function Arbitrage:GetVendorUnitPrice(itemID)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then return 0 end
+    if not vendorPriceIndex then
+        vendorPriceIndex = {
+            [159]  = 5,    -- Refreshing Spring Water (5c)
+            [2678] = 10,   -- Mild Spices (10c)
+            [2692] = 40,   -- Hot Spices (40c)
+            [3713] = 160,  -- Soothing Spices (1s 60c base; merchant hook overrides with Honored/Bartering)
+            [3371] = 2,    -- Empty Vial
+            [3372] = 10,   -- Leaded Vial
+            [8925] = 50,   -- Crystal Vial
+            [2320] = 10,   -- Coarse Thread
+            [2321] = 100,  -- Fine Thread
+            [4291] = 500,  -- Silken Thread
+            [8343] = 2000, -- Heavy Silken Thread
+            [14341] = 5000,-- Rune Thread
+            [3857] = 500,  -- Coal
+            [2880] = 100,  -- Weak Flux
+            [3466] = 2000, -- Strong Flux
+            [4340] = 350,  -- Gray Dye
+            [4341] = 500,  -- Yellow Dye
+            [4342] = 2500, -- Purple Dye
+            [6260] = 50,   -- Blue Dye
+            [6261] = 1000, -- Orange Dye
+            [10290] = 2500,-- Pink Dye
+            [2604] = 50,   -- Red Dye
+            [2605] = 100,  -- Green Dye
+            [2325] = 1000, -- Black Dye
+            [4470] = 38,   -- Simple Wood
+            [11291] = 4500,-- Star Wood
+        }
+        for i = 1, #(self.RECIPES or {}) do
+            local rec = self.RECIPES[i]
+            if rec and type(rec.reagents) == "table" then
+                for j = 1, #rec.reagents do
+                    local rg = rec.reagents[j]
+                    if rg and rg[1] and rg[3] and rg[3] > 0 and not vendorPriceIndex[rg[1]] then
+                        vendorPriceIndex[rg[1]] = rg[3]
+                    end
+                end
+            end
+        end
+    end
+    return vendorPriceIndex[itemID] or 0
+end

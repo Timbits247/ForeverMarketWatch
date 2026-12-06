@@ -381,6 +381,8 @@ function DB:GetMarket(marketKey)
             ownedAuctions      = {},
             pinned             = {},
             pinnedOrder        = {},
+            vendorPrices       = {},
+            categoryOverrides  = {},
             lastAutoScan       = 0,
             professionsSeeded  = false,
         }
@@ -418,6 +420,12 @@ function DB:GetMarket(marketKey)
     end
     if type(market.transfers) ~= "table" then
         market.transfers = {}
+    end
+    if type(market.vendorPrices) ~= "table" then
+        market.vendorPrices = {}
+    end
+    if type(market.categoryOverrides) ~= "table" then
+        market.categoryOverrides = {}
     end
     if type(market.postedDeposits) ~= "table" then
         market.postedDeposits = {}
@@ -2145,6 +2153,102 @@ local function ResolveLedgerItemMeta(market, itemID, meta)
     return name, icon, quality
 end
 
+local function EnsureInvCategories(inv)
+    if type(inv) ~= "table" then return nil end
+    if type(inv.byCategory) ~= "table" then
+        local q = math.max(0, math.floor((tonumber(inv.qty) or 0) + 0.5))
+        local c = math.max(0, math.floor((tonumber(inv.totalCost) or (q * (inv.avgCost or 0))) + 0.5))
+        local avg = (q > 0) and math.floor((c / q) + 0.5) or (inv.avgCost or 0)
+        local isShuf = (inv.source == "SHUFFLE" or inv.source == "CRAFT")
+        inv.byCategory = {
+            FLIP    = { qty = isShuf and 0 or q, totalCost = isShuf and 0 or c, avgCost = isShuf and 0 or avg },
+            SHUFFLE = { qty = isShuf and q or 0, totalCost = isShuf and c or 0, avgCost = isShuf and avg or 0 },
+        }
+    else
+        if type(inv.byCategory.FLIP) ~= "table" then
+            inv.byCategory.FLIP = { qty = 0, totalCost = 0, avgCost = 0 }
+        end
+        if type(inv.byCategory.SHUFFLE) ~= "table" then
+            inv.byCategory.SHUFFLE = { qty = 0, totalCost = 0, avgCost = 0 }
+        end
+    end
+    return inv.byCategory
+end
+
+function DB:RecordVendorPrice(itemID, unitCopper, marketOverride)
+    if demoModeActive and not marketOverride then return false end
+    itemID = tonumber(itemID)
+    unitCopper = math.floor((tonumber(unitCopper) or 0) + 0.5)
+    if not itemID or itemID <= 0 or unitCopper <= 0 or unitCopper > NS.MAX_COPPER then return false end
+    local market = marketOverride or self:GetActiveMarket()
+    if type(market.vendorPrices) ~= "table" then market.vendorPrices = {} end
+    market.vendorPrices[itemID] = unitCopper
+    return true
+end
+
+function DB:GetVendorPrice(itemID, marketOverride)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then return 0 end
+    local market = marketOverride or self:GetActiveMarket()
+    if type(market.vendorPrices) == "table" and market.vendorPrices[itemID] and market.vendorPrices[itemID] > 0 then
+        return market.vendorPrices[itemID]
+    end
+    if NS.Arbitrage and NS.Arbitrage.GetVendorUnitPrice then
+        local vp = NS.Arbitrage:GetVendorUnitPrice(itemID)
+        if vp and vp > 0 then return vp end
+    end
+    return 0
+end
+
+function DB:SetItemCategoryOverride(itemID, category, marketOverride)
+    if demoModeActive and not marketOverride then return false end
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then return false end
+    local market = marketOverride or self:GetActiveMarket()
+    if type(market.categoryOverrides) ~= "table" then market.categoryOverrides = {} end
+    if category == "FLIP" or category == "SHUFFLE" or category == "FARMED" then
+        market.categoryOverrides[itemID] = category
+    else
+        market.categoryOverrides[itemID] = nil
+    end
+    if not marketOverride then
+        NS:FireCallback("DATA_UPDATED", itemID, "CATEGORY_UPDATED")
+    end
+    return true
+end
+
+function DB:GetItemCategoryOverride(itemID, marketOverride)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then return nil end
+    local market = marketOverride or self:GetActiveMarket()
+    if type(market.categoryOverrides) == "table" then
+        return market.categoryOverrides[itemID]
+    end
+    return nil
+end
+
+function DB:SetLedgerEntryCategory(entryId, category, marketOverride)
+    if demoModeActive and not marketOverride then return false end
+    local market = marketOverride or self:GetActiveMarket()
+    local ledger = market and market.ledger
+    if type(ledger) ~= "table" then return false end
+    for i = #ledger, 1, -1 do
+        local e = ledger[i]
+        if e and e.id == entryId then
+            if category == "FLIP" or category == "SHUFFLE" or category == "FARMED" then
+                e.categoryOverride = category
+            else
+                e.categoryOverride = nil
+            end
+            if not marketOverride then
+                NS:FireCallback("DATA_UPDATED", e.itemID, "CATEGORY_UPDATED")
+            end
+            return true
+        end
+    end
+    return false
+end
+
 function DB:RecordLedgerBuy(itemID, qty, totalCostCopper, meta)
     if demoModeActive then return false, "Demo mode active" end
     meta = meta or {}
@@ -2178,6 +2282,10 @@ function DB:RecordLedgerBuy(itemID, qty, totalCostCopper, meta)
                         totalCost      = totalCostCopper,
                         realizedProfit = 0,
                     },
+                },
+                byCategory     = {
+                    FLIP    = { qty = qty, totalCost = totalCostCopper, avgCost = unitPrice },
+                    SHUFFLE = { qty = 0, totalCost = 0, avgCost = 0 },
                 },
                 name           = name,
                 icon           = icon,
@@ -2223,6 +2331,13 @@ function DB:RecordLedgerBuy(itemID, qty, totalCostCopper, meta)
             end
             existing.lastBuyTs = now
             existing.updatedAt = now
+            local cats = EnsureInvCategories(existing)
+            if cats then
+                local fl = cats.FLIP
+                fl.qty = (fl.qty or 0) + qty
+                fl.totalCost = (fl.totalCost or 0) + totalCostCopper
+                fl.avgCost = (fl.qty > 0) and math.floor((fl.totalCost / fl.qty) + 0.5) or unitPrice
+            end
         end
     end
 
@@ -2260,8 +2375,262 @@ function DB:RecordLedgerBuy(itemID, qty, totalCostCopper, meta)
     return true, rec
 end
 
-function DB:RecordLedgerSale(itemID, qty, grossCopper, ahCutCopper, meta)
-    if demoModeActive then return false, "Demo mode active" end
+-- Records a TradeSkill Craft / Shuffle (e.g. Raw Glossy Mightfish + Soothing Spices -> Cooked Glossy Mightfish).
+-- Automatically deducts consumed reagents from tracked inventory (preventing Net Worth double-counting!),
+-- rolls tracked + vendor reagent costs into the crafted item's SHUFFLE cost basis (accounting for bonus procs!),
+-- and coalesces rapid consecutive batch crafts into one clean CRAFT ledger row.
+function DB:RecordLedgerCraft(outputItemID, outputQty, reagents, meta, marketOverride)
+    if demoModeActive and not marketOverride then return false, "Demo mode active" end
+    meta = meta or {}
+    outputItemID = tonumber(outputItemID)
+    outputQty = math.floor((tonumber(outputQty) or 0) + 0.5)
+    if not outputItemID or outputItemID <= 0 or outputQty <= 0 then
+        return false, "Invalid craft output."
+    end
+
+    local market = marketOverride or self:GetActiveMarket()
+    local now = meta.ts or (time and time()) or 0
+    local character = meta.character or (UnitName and UnitName("player")) or "Alt"
+    local name, icon, quality = ResolveLedgerItemMeta(market, outputItemID, meta)
+
+    local totalCraftCost = 0
+    local usedTrackedOrVendor = false
+    local reagentSummary = {}
+
+    if type(reagents) == "table" then
+        for i = 1, #reagents do
+            local rg = reagents[i]
+            local rID = tonumber(rg and rg.itemID)
+            local rQty = math.floor((tonumber(rg and rg.qty) or 0) + 0.5)
+            if rID and rID > 0 and rQty > 0 then
+                local rem = rQty
+                local rCost = 0
+
+                -- 1. Consume from tracked investments (preferring crafting char's stock first)
+                local rInv = market.investments and market.investments[rID]
+                if type(rInv) == "table" and (rInv.qty or 0) > 0 then
+                    local take = math.min(rem, rInv.qty)
+                    if take > 0 then
+                        local unitCost = (rInv.qty > 0 and rInv.totalCost and rInv.totalCost > 0)
+                            and (rInv.totalCost / rInv.qty)
+                            or (rInv.avgCost or 0)
+                        local takeCost = (take == rInv.qty and rInv.totalCost)
+                            and rInv.totalCost
+                            or math.floor((take * unitCost) + 0.5)
+
+                        rInv.qty = rInv.qty - take
+                        rInv.totalCost = math.max(0, (rInv.totalCost or 0) - takeCost)
+                        if rInv.qty > 0 then
+                            rInv.avgCost = math.floor((rInv.totalCost / rInv.qty) + 0.5)
+                        else
+                            rInv.totalCost = 0
+                        end
+                        rInv.updatedAt = now
+
+                        -- Deduct from byCategory (FLIP first, then SHUFFLE)
+                        local rCats = EnsureInvCategories(rInv)
+                        if rCats then
+                            local cRem = take
+                            local fTake = math.min(cRem, rCats.FLIP.qty or 0)
+                            if fTake > 0 then
+                                local fc = (fTake == rCats.FLIP.qty) and (rCats.FLIP.totalCost or 0) or math.floor((fTake * (rCats.FLIP.avgCost or unitCost)) + 0.5)
+                                rCats.FLIP.qty = rCats.FLIP.qty - fTake
+                                rCats.FLIP.totalCost = math.max(0, (rCats.FLIP.totalCost or 0) - fc)
+                                rCats.FLIP.avgCost = (rCats.FLIP.qty > 0) and math.floor((rCats.FLIP.totalCost / rCats.FLIP.qty) + 0.5) or 0
+                                cRem = cRem - fTake
+                            end
+                            local sTake = math.min(cRem, rCats.SHUFFLE.qty or 0)
+                            if sTake > 0 then
+                                local sc = (sTake == rCats.SHUFFLE.qty) and (rCats.SHUFFLE.totalCost or 0) or math.floor((sTake * (rCats.SHUFFLE.avgCost or unitCost)) + 0.5)
+                                rCats.SHUFFLE.qty = rCats.SHUFFLE.qty - sTake
+                                rCats.SHUFFLE.totalCost = math.max(0, (rCats.SHUFFLE.totalCost or 0) - sc)
+                                rCats.SHUFFLE.avgCost = (rCats.SHUFFLE.qty > 0) and math.floor((rCats.SHUFFLE.totalCost / rCats.SHUFFLE.qty) + 0.5) or 0
+                            end
+                        end
+
+                        -- Deduct from byChar (preferring crafting character first, then other alts)
+                        if type(rInv.byChar) == "table" then
+                            local chRem = take
+                            local chLower = character:lower()
+                            for cKey, cb in pairs(rInv.byChar) do
+                                if cKey:lower() == chLower and (cb.qty or 0) > 0 and chRem > 0 then
+                                    local ct = math.min(chRem, cb.qty)
+                                    local cc = (ct == cb.qty) and (cb.totalCost or 0) or math.floor((ct * (cb.avgCost or unitCost)) + 0.5)
+                                    cb.qty = cb.qty - ct
+                                    cb.totalCost = math.max(0, (cb.totalCost or 0) - cc)
+                                    cb.avgCost = (cb.qty > 0) and math.floor((cb.totalCost / cb.qty) + 0.5) or (cb.avgCost or 0)
+                                    chRem = chRem - ct
+                                end
+                            end
+                            if chRem > 0 then
+                                for _, cb in pairs(rInv.byChar) do
+                                    if (cb.qty or 0) > 0 and chRem > 0 then
+                                        local ct = math.min(chRem, cb.qty)
+                                        local cc = (ct == cb.qty) and (cb.totalCost or 0) or math.floor((ct * (cb.avgCost or unitCost)) + 0.5)
+                                        cb.qty = cb.qty - ct
+                                        cb.totalCost = math.max(0, (cb.totalCost or 0) - cc)
+                                        cb.avgCost = (cb.qty > 0) and math.floor((cb.totalCost / cb.qty) + 0.5) or (cb.avgCost or 0)
+                                        chRem = chRem - ct
+                                    end
+                                end
+                            end
+                            RebuildInvHolderString(rInv)
+                        end
+
+                        rCost = rCost + takeCost
+                        rem = rem - take
+                        usedTrackedOrVendor = true
+                    end
+                end
+
+                -- 2. For any remaining reagent qty, check cached vendor price (e.g. Soothing Spices / Spring Water)
+                if rem > 0 then
+                    local vp = tonumber(rg.vendorUnitCost) or self:GetVendorPrice(rID, market) or 0
+                    if vp > 0 then
+                        rCost = rCost + math.floor((rem * vp) + 0.5)
+                        usedTrackedOrVendor = true
+                    end
+                end
+
+                totalCraftCost = totalCraftCost + rCost
+                table.insert(reagentSummary, { itemID = rID, qty = rQty, cost = rCost })
+            end
+        end
+    end
+
+    if meta.explicitCostCopper and tonumber(meta.explicitCostCopper) and tonumber(meta.explicitCostCopper) > 0 then
+        totalCraftCost = math.floor(tonumber(meta.explicitCostCopper) + 0.5)
+        usedTrackedOrVendor = true
+    end
+
+    local unitCost = (outputQty > 0) and math.floor((totalCraftCost / outputQty) + 0.5) or 0
+
+    -- Add crafted output into Investments under SHUFFLE lot (even if 0c farmed mats, tag as SHUFFLE if tracked/vendor used)
+    if not meta.skipInventory then
+        local existing = market.investments[outputItemID]
+        if not existing then
+            market.investments[outputItemID] = {
+                qty            = outputQty,
+                avgCost        = unitCost,
+                totalCost      = totalCraftCost,
+                realizedProfit = 0,
+                holder         = character,
+                byChar         = {
+                    [character] = {
+                        qty            = outputQty,
+                        avgCost        = unitCost,
+                        totalCost      = totalCraftCost,
+                        realizedProfit = 0,
+                    },
+                },
+                byCategory     = {
+                    FLIP    = { qty = 0, totalCost = 0, avgCost = 0 },
+                    SHUFFLE = { qty = outputQty, totalCost = totalCraftCost, avgCost = unitCost },
+                },
+                name           = name,
+                icon           = icon,
+                quality        = quality,
+                notes          = "",
+                source         = "SHUFFLE",
+                lastBuyTs      = now,
+                updatedAt      = now,
+            }
+        else
+            local prevQty = existing.qty or 0
+            local prevTotal = existing.totalCost or (prevQty * (existing.avgCost or 0))
+            local newQty = prevQty + outputQty
+            local newTotal = prevTotal + totalCraftCost
+            existing.qty       = newQty
+            existing.totalCost = newTotal
+            existing.avgCost   = (newQty > 0) and math.floor((newTotal / newQty) + 0.5) or unitCost
+            existing.name      = name
+            existing.icon      = icon
+            existing.quality   = quality
+            if type(existing.byChar) ~= "table" then existing.byChar = {} end
+            local cb = existing.byChar[character]
+            if not cb then
+                existing.byChar[character] = {
+                    qty            = outputQty,
+                    avgCost        = unitCost,
+                    totalCost      = totalCraftCost,
+                    realizedProfit = 0,
+                }
+            else
+                local cq = (cb.qty or 0) + outputQty
+                local ct = (cb.totalCost or ((cb.qty or 0) * (cb.avgCost or 0))) + totalCraftCost
+                cb.qty       = cq
+                cb.totalCost = ct
+                cb.avgCost   = (cq > 0) and math.floor((ct / cq) + 0.5) or unitCost
+            end
+            local cats = EnsureInvCategories(existing)
+            if cats then
+                local sh = cats.SHUFFLE
+                sh.qty = (sh.qty or 0) + outputQty
+                sh.totalCost = (sh.totalCost or 0) + totalCraftCost
+                sh.avgCost = (sh.qty > 0) and math.floor((sh.totalCost / sh.qty) + 0.5) or unitCost
+            end
+            RebuildInvHolderString(existing)
+            existing.lastBuyTs = now
+            existing.updatedAt = now
+        end
+    end
+
+    -- Coalesce rapid consecutive batch crafts (same item + char within 90s) into ONE tidy CRAFT row
+    local rec = nil
+    local ledger = market.ledger
+    local lastRec = ledger and ledger[#ledger]
+    if lastRec and lastRec.type == "CRAFT"
+        and tonumber(lastRec.itemID) == outputItemID
+        and tostring(lastRec.character or ""):lower() == character:lower()
+        and math.abs(now - (lastRec.ts or 0)) <= 90
+    then
+        lastRec.ts        = now
+        lastRec.qty       = (lastRec.qty or 0) + outputQty
+        lastRec.gross     = (lastRec.gross or 0) + totalCraftCost
+        lastRec.netTotal  = (lastRec.netTotal or 0) + totalCraftCost
+        lastRec.costBasis = (lastRec.costBasis or 0) + totalCraftCost
+        lastRec.unitPrice = (lastRec.qty > 0) and math.floor((lastRec.netTotal / lastRec.qty) + 0.5) or 0
+        rec = lastRec
+    else
+        local entryId = market.ledgerNextId or ((#ledger) + 1)
+        market.ledgerNextId = entryId + 1
+        rec = {
+            id           = entryId,
+            ts           = now,
+            type         = "CRAFT",
+            itemID       = outputItemID,
+            name         = name,
+            icon         = icon,
+            quality      = quality,
+            qty          = outputQty,
+            unitPrice    = unitCost,
+            gross        = totalCraftCost,
+            ahCut        = 0,
+            netTotal     = totalCraftCost,
+            costBasis    = totalCraftCost,
+            profit       = nil,
+            roiPct       = nil,
+            matched      = "CRAFT",
+            category     = "SHUFFLE",
+            character    = character,
+            counterparty = usedTrackedOrVendor and "Craft Shuffle" or "Crafted (Farmed Mats)",
+            source       = "SHUFFLE",
+        }
+        table.insert(ledger, rec)
+        if #ledger > MAX_LEDGER_ENTRIES then
+            table.remove(ledger, 1)
+        end
+    end
+
+    self:RefreshAllCharGoldInvValues(market)
+    if not marketOverride then
+        NS:FireCallback("DATA_UPDATED", outputItemID, "LEDGER_CRAFT")
+    end
+    return true, rec
+end
+
+function DB:RecordLedgerSale(itemID, qty, grossCopper, ahCutCopper, meta, marketOverride)
+    if demoModeActive and not marketOverride then return false, "Demo mode active" end
     meta = meta or {}
     itemID = tonumber(itemID)
     qty = math.floor((tonumber(qty) or 0) + 0.5)
@@ -2271,7 +2640,7 @@ function DB:RecordLedgerSale(itemID, qty, grossCopper, ahCutCopper, meta)
         return false, "Invalid quantity or sale price."
     end
 
-    local market = self:GetActiveMarket()
+    local market = marketOverride or self:GetActiveMarket()
     local now = meta.ts or (time and time()) or 0
     local character = meta.character or (UnitName and UnitName("player")) or "Alt"
     local netProceeds = math.max(0, grossCopper - ahCutCopper)
@@ -2283,27 +2652,94 @@ function DB:RecordLedgerSale(itemID, qty, grossCopper, ahCutCopper, meta)
     local profit = nil
     local roiPct = nil
     local matchedState = "UNTRACKED"
+    local saleCategory = "FARMED"
+    local catSplit = nil
 
     if meta.skipInventory and costBasis ~= nil then
         profit = netProceeds - costBasis
         roiPct = (costBasis > 0) and ((profit / costBasis) * 100) or nil
         matchedState = "FULL"
+        saleCategory = meta.category or "FLIP"
+        catSplit = { [saleCategory] = { qty = qty, cost = costBasis, net = netProceeds, profit = profit } }
     elseif itemID and itemID > 0 and not meta.skipInventory then
         local inv = market.investments[itemID]
         if inv and (inv.qty or 0) > 0 then
             matchedQty = math.min(qty, inv.qty)
-            costBasis = matchedQty * (inv.avgCost or 0)
             local matchedNet = (matchedQty == qty) and netProceeds or math.floor((netProceeds * (matchedQty / qty)) + 0.5)
+
+            -- Draw matched units across FLIP and SHUFFLE cost lots accurately
+            local cats = EnsureInvCategories(inv)
+            local remMatch = matchedQty
+            local flipQty, flipCost = 0, 0
+            local shufQty, shufCost = 0, 0
+
+            if cats then
+                local fl = cats.FLIP
+                local sh = cats.SHUFFLE
+                if (fl.qty or 0) > 0 and remMatch > 0 then
+                    flipQty = math.min(remMatch, fl.qty)
+                    flipCost = (flipQty == fl.qty) and (fl.totalCost or 0) or math.floor((flipQty * (fl.avgCost or inv.avgCost or 0)) + 0.5)
+                    fl.qty = fl.qty - flipQty
+                    fl.totalCost = math.max(0, (fl.totalCost or 0) - flipCost)
+                    fl.avgCost = (fl.qty > 0) and math.floor((fl.totalCost / fl.qty) + 0.5) or 0
+                    remMatch = remMatch - flipQty
+                end
+                if (sh.qty or 0) > 0 and remMatch > 0 then
+                    shufQty = math.min(remMatch, sh.qty)
+                    shufCost = (shufQty == sh.qty) and (sh.totalCost or 0) or math.floor((shufQty * (sh.avgCost or inv.avgCost or 0)) + 0.5)
+                    sh.qty = sh.qty - shufQty
+                    sh.totalCost = math.max(0, (sh.totalCost or 0) - shufCost)
+                    sh.avgCost = (sh.qty > 0) and math.floor((sh.totalCost / sh.qty) + 0.5) or 0
+                    remMatch = remMatch - shufQty
+                end
+            end
+            if remMatch > 0 then
+                -- Fallback if legacy inv.qty exceeded byCategory sum
+                flipQty = flipQty + remMatch
+                flipCost = flipCost + math.floor((remMatch * (inv.avgCost or 0)) + 0.5)
+            end
+
+            costBasis = flipCost + shufCost
             local matchedProfit = matchedNet - costBasis
 
             inv.qty = inv.qty - matchedQty
-            inv.totalCost = inv.qty * (inv.avgCost or 0)
+            inv.totalCost = math.max(0, (inv.totalCost or (inv.qty * (inv.avgCost or 0))) - costBasis)
+            if inv.qty > 0 then
+                inv.avgCost = math.floor((inv.totalCost / inv.qty) + 0.5)
+            else
+                inv.totalCost = 0
+            end
             inv.realizedProfit = (inv.realizedProfit or 0) + matchedProfit
             inv.name = name
             inv.icon = icon
             inv.quality = quality
             inv.lastSellTs = now
             inv.updatedAt = now
+
+            -- Build exact category split for Profits & Ledger
+            catSplit = {}
+            local activeCats = 0
+            local lastCatName = "FLIP"
+            if flipQty > 0 then
+                local fNet = (flipQty == matchedQty) and matchedNet or math.floor((matchedNet * (flipQty / matchedQty)) + 0.5)
+                catSplit.FLIP = { qty = flipQty, cost = flipCost, net = fNet, profit = fNet - flipCost }
+                activeCats = activeCats + 1
+                lastCatName = "FLIP"
+            end
+            if shufQty > 0 then
+                local sNet = (flipQty > 0) and (matchedNet - (catSplit.FLIP and catSplit.FLIP.net or 0)) or matchedNet
+                catSplit.SHUFFLE = { qty = shufQty, cost = shufCost, net = sNet, profit = sNet - shufCost }
+                activeCats = activeCats + 1
+                lastCatName = "SHUFFLE"
+            end
+            local farmedQty = qty - matchedQty
+            if farmedQty > 0 then
+                local fNet = math.max(0, netProceeds - matchedNet)
+                catSplit.FARMED = { qty = farmedQty, cost = 0, net = fNet, profit = fNet }
+                activeCats = activeCats + 1
+                lastCatName = "FARMED"
+            end
+            saleCategory = (activeCats > 1) and "MIXED" or lastCatName
 
             -- Update per-character breakdown (prefer selling char's stock first, then fallback to remaining pool)
             if type(inv.byChar) == "table" then
@@ -2334,6 +2770,9 @@ function DB:RecordLedgerSale(itemID, qty, grossCopper, ahCutCopper, meta)
             profit = matchedProfit
             roiPct = (costBasis > 0) and ((profit / costBasis) * 100) or nil
             matchedState = (matchedQty == qty) and "FULL" or "PARTIAL"
+        else
+            saleCategory = "FARMED"
+            catSplit = { FARMED = { qty = qty, cost = 0, net = netProceeds, profit = netProceeds } }
         end
     end
 
@@ -2358,6 +2797,8 @@ function DB:RecordLedgerSale(itemID, qty, grossCopper, ahCutCopper, meta)
         profit       = profit,
         roiPct       = roiPct,
         matched      = matchedState,
+        category     = saleCategory,
+        catSplit     = catSplit,
         character    = character,
         counterparty = meta.counterparty or "",
         source       = meta.source or "MAIL",
@@ -2368,7 +2809,10 @@ function DB:RecordLedgerSale(itemID, qty, grossCopper, ahCutCopper, meta)
         table.remove(market.ledger, 1)
     end
 
-    NS:FireCallback("DATA_UPDATED", itemID, "LEDGER_SELL")
+    self:RefreshAllCharGoldInvValues(market)
+    if not marketOverride then
+        NS:FireCallback("DATA_UPDATED", itemID, "LEDGER_SELL")
+    end
     return true, rec
 end
 
@@ -2529,14 +2973,22 @@ function DB:GetLedgerSummary(days, nowTs, charFilter)
 end
 
 -- Rolls up all Ledger transactions (and open Inventory positions) into ONE summary row per item
--- so you can immediately see whether you are making or losing gold on each item overall.
+-- with automatic 3-category accounting: Flips (AH Buy -> Sell), Shuffles (Crafted -> Sell), and Farmed.
 function DB:GetItemProfitSummaries(opts)
     opts = opts or {}
-    local market = self:GetActiveMarket()
-    local entries = self:GetLedgerEntries({ days = opts.days, nowTs = opts.nowTs, charFilter = opts.charFilter })
+    local market = opts.marketOverride or self:GetActiveMarket()
+    local entries
+    if opts.marketOverride then
+        entries = market.ledger or {}
+    else
+        entries = self:GetLedgerEntries({ days = opts.days, nowTs = opts.nowTs, charFilter = opts.charFilter })
+    end
     local investments = market.investments or {}
+    local catOverrides = (type(market.categoryOverrides) == "table") and market.categoryOverrides or {}
     local cutRate = (NS.Analytics and NS.Analytics.GetAHCutRate()) or 0.05
     local searchQ = (type(opts.search) == "string") and opts.search:lower():match("^%s*(.-)%s*$") or ""
+    local catFilter = opts.categoryFilter -- nil/"ALL", "FLIP", "SHUFFLE", "FARMED"
+    if catFilter == "ALL" then catFilter = nil end
 
     local byKey = {}
 
@@ -2558,6 +3010,9 @@ function DB:GetItemProfitSummaries(opts)
                 buyCount         = 0,
                 buyQty           = 0,
                 buyTotal         = 0,
+                craftCount       = 0,
+                craftQty         = 0,
+                craftTotal       = 0,
                 sellCount        = 0,
                 sellQty          = 0,
                 sellGross        = 0,
@@ -2569,11 +3024,30 @@ function DB:GetItemProfitSummaries(opts)
                 matchedCost      = 0,
                 matchedSellCount = 0,
                 untrackedSellNet = 0,
+                -- Per-category realized & cost buckets
+                flipSellQty      = 0,
+                flipNet          = 0,
+                flipCost         = 0,
+                flipProfit       = 0,
+                shuffleSellQty   = 0,
+                shuffleNet       = 0,
+                shuffleCost      = 0,
+                shuffleProfit    = 0,
+                farmedSellQty    = 0,
+                farmedNet        = 0,
+                -- Open stock per category
                 onHandQty        = 0,
                 onHandCost       = 0,
                 onHandNetVal     = 0,
+                onHandFlipQty    = 0,
+                onHandFlipCost   = 0,
+                onHandFlipNet    = 0,
+                onHandShufQty    = 0,
+                onHandShufCost   = 0,
+                onHandShufNet    = 0,
                 unrealizedPnL    = 0,
                 lastTs           = 0,
+                categoryOverride = (itemID and itemID > 0) and catOverrides[itemID] or nil,
             }
             byKey[key] = b
         end
@@ -2591,18 +3065,111 @@ function DB:GetItemProfitSummaries(opts)
             b.buyCount = b.buyCount + 1
             b.buyQty   = b.buyQty + (e.qty or 0)
             b.buyTotal = b.buyTotal + (e.netTotal or e.gross or 0)
+        elseif e.type == "CRAFT" then
+            b.craftCount = b.craftCount + 1
+            b.craftQty   = b.craftQty + (e.qty or 0)
+            b.craftTotal = b.craftTotal + (e.netTotal or e.gross or 0)
         elseif e.type == "SELL" then
             b.sellCount = b.sellCount + 1
             b.sellQty   = b.sellQty + (e.qty or 0)
             b.sellGross = b.sellGross + (e.gross or 0)
             b.sellNet   = b.sellNet + (e.netTotal or 0)
             b.sellFees  = b.sellFees + (e.ahCut or 0)
+
+            local eNet = e.netTotal or 0
+            local eQty = e.qty or 0
+            local ovr = e.categoryOverride or (b.categoryOverride and e.profit == nil and b.categoryOverride) or nil
+
             if e.profit ~= nil then
                 b.matchedProfit    = b.matchedProfit + e.profit
                 b.matchedCost      = b.matchedCost + (e.costBasis or 0)
                 b.matchedSellCount = b.matchedSellCount + 1
             else
-                b.untrackedSellNet = b.untrackedSellNet + (e.netTotal or 0)
+                b.untrackedSellNet = b.untrackedSellNet + eNet
+            end
+
+            -- Attribute sale cleanly across FLIP / SHUFFLE / FARMED
+            if ovr == "FLIP" then
+                local c = e.costBasis or 0
+                b.flipSellQty = b.flipSellQty + eQty
+                b.flipNet     = b.flipNet + eNet
+                b.flipCost    = b.flipCost + c
+                b.flipProfit  = b.flipProfit + (eNet - c)
+            elseif ovr == "SHUFFLE" then
+                local c = e.costBasis or 0
+                b.shuffleSellQty = b.shuffleSellQty + eQty
+                b.shuffleNet     = b.shuffleNet + eNet
+                b.shuffleCost    = b.shuffleCost + c
+                b.shuffleProfit  = b.shuffleProfit + (eNet - c)
+            elseif ovr == "FARMED" then
+                b.farmedSellQty = b.farmedSellQty + eQty
+                b.farmedNet     = b.farmedNet + eNet
+            elseif type(e.catSplit) == "table" then
+                local fl = e.catSplit.FLIP
+                if fl and (fl.qty or 0) > 0 then
+                    b.flipSellQty = b.flipSellQty + fl.qty
+                    b.flipNet     = b.flipNet + (fl.net or 0)
+                    b.flipCost    = b.flipCost + (fl.cost or 0)
+                    b.flipProfit  = b.flipProfit + (fl.profit or ((fl.net or 0) - (fl.cost or 0)))
+                end
+                local sh = e.catSplit.SHUFFLE
+                if sh and (sh.qty or 0) > 0 then
+                    b.shuffleSellQty = b.shuffleSellQty + sh.qty
+                    b.shuffleNet     = b.shuffleNet + (sh.net or 0)
+                    b.shuffleCost    = b.shuffleCost + (sh.cost or 0)
+                    b.shuffleProfit  = b.shuffleProfit + (sh.profit or ((sh.net or 0) - (sh.cost or 0)))
+                end
+                local fa = e.catSplit.FARMED
+                if fa and (fa.qty or 0) > 0 then
+                    local fallbackOvr = b.categoryOverride
+                    if fallbackOvr == "SHUFFLE" then
+                        b.shuffleSellQty = b.shuffleSellQty + fa.qty
+                        b.shuffleNet     = b.shuffleNet + (fa.net or 0)
+                        b.shuffleProfit  = b.shuffleProfit + (fa.net or 0)
+                    elseif fallbackOvr == "FLIP" then
+                        b.flipSellQty = b.flipSellQty + fa.qty
+                        b.flipNet     = b.flipNet + (fa.net or 0)
+                        b.flipProfit  = b.flipProfit + (fa.net or 0)
+                    else
+                        b.farmedSellQty = b.farmedSellQty + fa.qty
+                        b.farmedNet     = b.farmedNet + (fa.net or 0)
+                    end
+                end
+            else
+                -- Legacy pre-v2.8.0 entry without catSplit
+                if e.profit ~= nil then
+                    local mq = math.min(eQty, e.matchedQty or eQty)
+                    local mNet = (mq == eQty and eQty > 0) and eNet or math.floor((eNet * (mq / math.max(1, eQty))) + 0.5)
+                    b.flipSellQty = b.flipSellQty + mq
+                    b.flipNet     = b.flipNet + mNet
+                    b.flipCost    = b.flipCost + (e.costBasis or 0)
+                    b.flipProfit  = b.flipProfit + e.profit
+                    local remQ = eQty - mq
+                    if remQ > 0 then
+                        local remNet = math.max(0, eNet - mNet)
+                        if b.categoryOverride == "SHUFFLE" then
+                            b.shuffleSellQty = b.shuffleSellQty + remQ
+                            b.shuffleNet     = b.shuffleNet + remNet
+                            b.shuffleProfit  = b.shuffleProfit + remNet
+                        else
+                            b.farmedSellQty = b.farmedSellQty + remQ
+                            b.farmedNet     = b.farmedNet + remNet
+                        end
+                    end
+                else
+                    if b.categoryOverride == "SHUFFLE" then
+                        b.shuffleSellQty = b.shuffleSellQty + eQty
+                        b.shuffleNet     = b.shuffleNet + eNet
+                        b.shuffleProfit  = b.shuffleProfit + eNet
+                    elseif b.categoryOverride == "FLIP" then
+                        b.flipSellQty = b.flipSellQty + eQty
+                        b.flipNet     = b.flipNet + eNet
+                        b.flipProfit  = b.flipProfit + eNet
+                    else
+                        b.farmedSellQty = b.farmedSellQty + eQty
+                        b.farmedNet     = b.farmedNet + eNet
+                    end
+                end
             end
         elseif e.type == "FEE" then
             local loss = math.max(0, e.ahCut or e.netTotal or e.gross or 0)
@@ -2613,7 +3180,7 @@ function DB:GetItemProfitSummaries(opts)
 
     -- 2. Attach open Inventory positions (filtered by charFilter when selected)
     for itemID in pairs(investments) do
-        local inv = self:GetInvestmentView(itemID, opts.charFilter)
+        local inv = opts.marketOverride and investments[itemID] or self:GetInvestmentView(itemID, opts.charFilter)
         if type(inv) == "table" and ((inv.qty or 0) > 0 or (inv.realizedProfit or 0) ~= 0) then
             local alreadyPresent = (byKey[itemID] ~= nil)
             if alreadyPresent or (opts.days == nil) then
@@ -2629,23 +3196,47 @@ function DB:GetItemProfitSummaries(opts)
                 b.onHandCost    = cost
                 b.onHandNetVal  = netVal
                 b.unrealizedPnL = (qty > 0) and (netVal - cost) or 0
+
+                -- Split open stock between FLIP and SHUFFLE using raw inv.byCategory proportions
+                local rawInv = investments[itemID]
+                local cats = rawInv and EnsureInvCategories(rawInv) or nil
+                local fq = (cats and cats.FLIP and cats.FLIP.qty) or 0
+                local sq = (cats and cats.SHUFFLE and cats.SHUFFLE.qty) or 0
+                local totCatQ = fq + sq
+                if qty > 0 then
+                    if totCatQ > 0 and sq > 0 then
+                        local shShare = sq / totCatQ
+                        b.onHandShufQty  = math.floor((qty * shShare) + 0.5)
+                        b.onHandFlipQty  = math.max(0, qty - b.onHandShufQty)
+                        b.onHandShufCost = math.floor((cost * shShare) + 0.5)
+                        b.onHandFlipCost = math.max(0, cost - b.onHandShufCost)
+                        b.onHandShufNet  = math.floor((netVal * shShare) + 0.5)
+                        b.onHandFlipNet  = math.max(0, netVal - b.onHandShufNet)
+                    else
+                        b.onHandFlipQty  = qty
+                        b.onHandFlipCost = cost
+                        b.onHandFlipNet  = netVal
+                    end
+                end
+
                 if (inv.updatedAt or 0) > b.lastTs then
                     b.lastTs = inv.updatedAt or 0
                 end
-                -- If item had pre-Ledger manual realizedProfit/cost with no ledger rows, reflect it cleanly in All Time
-                if opts.days == nil and b.buyCount == 0 and b.sellCount == 0 then
+                if opts.days == nil and b.buyCount == 0 and b.craftCount == 0 and b.sellCount == 0 then
                     b.buyQty = qty
                     b.buyTotal = cost
                     if (inv.realizedProfit or 0) ~= 0 then
                         b.matchedProfit = inv.realizedProfit
                         b.matchedSellCount = 1
+                        b.flipProfit = inv.realizedProfit
+                        b.flipSellQty = math.max(1, qty)
                     end
                 end
             end
         end
     end
 
-    -- 3. Finalize per-item P&L metrics & filter by search
+    -- 3. Finalize per-item P&L metrics, category badges & filter by search/category
     local list = {}
     local totals = {
         itemCount     = 0,
@@ -2667,25 +3258,89 @@ function DB:GetItemProfitSummaries(opts)
                 keep = false
             end
         end
+
+        local hasFlip    = (b.buyQty > 0) or (b.flipSellQty > 0) or (b.onHandFlipQty > 0)
+        local hasShuffle = (b.craftQty > 0) or (b.shuffleSellQty > 0) or (b.onHandShufQty > 0) or (b.categoryOverride == "SHUFFLE")
+        local hasFarmed  = (b.farmedSellQty > 0)
+        b.hasFlip    = hasFlip
+        b.hasShuffle = hasShuffle
+        b.hasFarmed  = hasFarmed
+
+        if keep and catFilter then
+            if catFilter == "FLIP" and not hasFlip then
+                keep = false
+            elseif catFilter == "SHUFFLE" and not hasShuffle then
+                keep = false
+            elseif catFilter == "FARMED" and not hasFarmed then
+                keep = false
+            end
+        end
+
         if keep then
-            b.avgBuy  = (b.buyQty > 0) and math.floor((b.buyTotal / b.buyQty) + 0.5) or 0
-            b.avgSell = (b.sellQty > 0) and math.floor((b.sellNet / b.sellQty) + 0.5) or 0
+            -- Build human-readable category badge
+            local cParts = {}
+            if hasFlip then table.insert(cParts, "|cFF42A8FAFlip|r") end
+            if hasShuffle then table.insert(cParts, "|cFFC878FFShuffle|r") end
+            if hasFarmed then table.insert(cParts, "|cFFE6B84CFarmed|r") end
+            if #cParts == 0 then
+                b.categoryLabel = "|cFF998C78Held|r"
+                b.primaryCategory = "FLIP"
+            elseif #cParts == 1 then
+                b.categoryLabel = cParts[1]
+                b.primaryCategory = hasShuffle and "SHUFFLE" or (hasFarmed and "FARMED" or "FLIP")
+            else
+                b.categoryLabel = table.concat(cParts, "+")
+                b.primaryCategory = "MIXED"
+            end
 
-            -- Realized P&L: matched flips profit + net revenue from farmed/crafted sales - lost listing deposits
-            b.realizedPnL = b.matchedProfit + b.untrackedSellNet - (b.depositLoss or 0)
-            b.isFarmedOnly = (b.buyQty == 0 and b.onHandQty == 0 and b.untrackedSellNet > 0)
-            b.realizedRoiPct = (b.matchedCost > 0) and (((b.matchedProfit - (b.depositLoss or 0)) / b.matchedCost) * 100) or nil
+            -- Combined acquisition basis (AH buys + Crafts)
+            local acqQty = b.buyQty + b.craftQty
+            local acqTotal = b.buyTotal + b.craftTotal
+            b.acqQty   = acqQty
+            b.acqTotal = acqTotal
+            b.avgBuy   = (acqQty > 0) and math.floor((acqTotal / acqQty) + 0.5) or 0
+            b.avgSell  = (b.sellQty > 0) and math.floor((b.sellNet / b.sellQty) + 0.5) or 0
 
-            -- Total P&L (Incl. remaining open stock): Realized P&L + Unrealized P&L on stock currently held
-            b.totalPnL = b.realizedPnL + b.unrealizedPnL
-            local capitalBasis = math.max(b.buyTotal, b.matchedCost + b.onHandCost)
-            b.totalRoiPct = (capitalBasis > 0) and ((b.totalPnL / capitalBasis) * 100) or nil
+            -- Category-scoped vs All-category P&L
+            if catFilter == "FLIP" then
+                b.realizedPnL   = b.flipProfit - (b.depositLoss or 0)
+                b.unrealizedPnL = (b.onHandFlipQty > 0) and (b.onHandFlipNet - b.onHandFlipCost) or 0
+                b.realizedRoiPct = (b.flipCost > 0) and ((b.realizedPnL / b.flipCost) * 100) or nil
+                b.totalPnL      = b.realizedPnL + b.unrealizedPnL
+                local cap = math.max(b.buyTotal, b.flipCost + b.onHandFlipCost)
+                b.totalRoiPct   = (cap > 0) and ((b.totalPnL / cap) * 100) or nil
+                b.isFarmedOnly  = false
+            elseif catFilter == "SHUFFLE" then
+                b.realizedPnL   = b.shuffleProfit - (not hasFlip and (b.depositLoss or 0) or 0)
+                b.unrealizedPnL = (b.onHandShufQty > 0) and (b.onHandShufNet - b.onHandShufCost) or 0
+                b.realizedRoiPct = (b.shuffleCost > 0) and ((b.realizedPnL / b.shuffleCost) * 100) or nil
+                b.totalPnL      = b.realizedPnL + b.unrealizedPnL
+                local cap = math.max(b.craftTotal, b.shuffleCost + b.onHandShufCost)
+                b.totalRoiPct   = (cap > 0) and ((b.totalPnL / cap) * 100) or nil
+                b.isFarmedOnly  = false
+            elseif catFilter == "FARMED" then
+                b.realizedPnL    = b.farmedNet - ((not hasFlip and not hasShuffle) and (b.depositLoss or 0) or 0)
+                b.unrealizedPnL  = 0
+                b.realizedRoiPct = nil
+                b.totalPnL       = b.realizedPnL
+                b.totalRoiPct    = nil
+                b.isFarmedOnly   = true
+            else
+                -- All categories combined
+                b.realizedPnL    = b.matchedProfit + b.untrackedSellNet - (b.depositLoss or 0)
+                b.isFarmedOnly   = (not hasFlip and not hasShuffle and hasFarmed)
+                b.isShuffleOnly  = (hasShuffle and not hasFlip and not hasFarmed)
+                b.realizedRoiPct = (b.matchedCost > 0) and (((b.matchedProfit - (b.depositLoss or 0)) / b.matchedCost) * 100) or nil
+                b.totalPnL       = b.realizedPnL + b.unrealizedPnL
+                local capitalBasis = math.max(acqTotal, b.matchedCost + b.onHandCost)
+                b.totalRoiPct    = (capitalBasis > 0) and ((b.totalPnL / capitalBasis) * 100) or nil
+            end
 
             totals.itemCount     = totals.itemCount + 1
             totals.realizedPnL   = totals.realizedPnL + b.realizedPnL
             totals.unrealizedPnL = totals.unrealizedPnL + b.unrealizedPnL
             totals.totalPnL      = totals.totalPnL + b.totalPnL
-            totals.totalBought   = totals.totalBought + b.buyTotal
+            totals.totalBought   = totals.totalBought + acqTotal
             totals.totalSoldNet  = totals.totalSoldNet + b.sellNet
 
             if b.totalPnL > 0 then

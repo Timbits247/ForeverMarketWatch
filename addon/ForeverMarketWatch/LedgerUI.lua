@@ -108,15 +108,16 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     local typeBtns = {}
     local typeDefs = {
-        { id = "ALL",  label = "All",   w = 28 },
-        { id = "BUY",  label = "Buys",  w = 38 },
-        { id = "SELL", label = "Sales", w = 40 },
-        { id = "FEE",  label = "Fees",  w = 38 },
+        { id = "ALL",   label = "All",   w = 26 },
+        { id = "BUY",   label = "Buys",  w = 34 },
+        { id = "CRAFT", label = "Shuf",  w = 34 },
+        { id = "SELL",  label = "Sales", w = 36 },
+        { id = "FEE",   label = "Fees",  w = 34 },
     }
     for i = 1, #typeDefs do
         local def = typeDefs[i]
         local b = NS.CreateButton(ctrlBar, def.label, def.w, 22, false)
-        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 8 or 2, 0)
+        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 6 or 2, 0)
         b:SetScript("OnClick", function()
             selectedType = def.id
             frame:Refresh()
@@ -125,8 +126,8 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
         prev = b
     end
 
-    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 88, 22, "Filter...")
-    searchBox:SetPoint("LEFT", prev, "RIGHT", 6, 0)
+    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 76, 22, "Filter...")
+    searchBox:SetPoint("LEFT", prev, "RIGHT", 5, 0)
     searchEB:HookScript("OnTextChanged", function(self)
         searchText = (self:GetText() or ""):lower():match("^%s*(.-)%s*$")
         frame:Refresh()
@@ -217,6 +218,7 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
         if rows[idx] then return rows[idx] end
         local r = CreateFrame("Button", nil, child)
         r:SetHeight(34)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
         local bg = r:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
@@ -394,10 +396,14 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
             row.bg:SetColorTexture(bgC[1], bgC[2], bgC[3], bgC[4])
 
             local isBuy = (e.type == "BUY")
+            local isCraft = (e.type == "CRAFT")
             local isFee = (e.type == "FEE")
             if isBuy then
                 row.bar:SetColorTexture(NS.COLORS.BLUE[1], NS.COLORS.BLUE[2], NS.COLORS.BLUE[3], 1)
                 row.typeTxt:SetText("|cFF42A8FABUY|r")
+            elseif isCraft then
+                row.bar:SetColorTexture(0.78, 0.47, 1.0, 1)
+                row.typeTxt:SetText("|cFFC878FFSHUF|r")
             elseif isFee then
                 row.bar:SetColorTexture(NS.COLORS.AMBER[1], NS.COLORS.AMBER[2], NS.COLORS.AMBER[3], 1)
                 row.typeTxt:SetText("|cFFFFA030FEE|r")
@@ -414,6 +420,8 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
 
             if isFee then
                 row.partyTxt:SetText(e.counterparty ~= "" and e.counterparty or "Lost Deposit")
+            elseif isCraft then
+                row.partyTxt:SetText(e.counterparty ~= "" and e.counterparty or "Craft Shuffle")
             elseif e.counterparty and e.counterparty ~= "" then
                 row.partyTxt:SetText((isBuy and "From " or "To ") .. e.counterparty)
             else
@@ -427,6 +435,12 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
                 row.totalTxt:SetText("|cFF42A8FA-" .. NS.FormatMoney(e.netTotal or e.gross or 0, true) .. "|r")
                 row.feeTxt:SetText("")
                 row.gainTxt:SetText("|cFF8A7E6B--|r")
+                row.roiTxt:SetText("")
+            elseif isCraft then
+                local cTot = e.netTotal or e.gross or 0
+                row.totalTxt:SetText((cTot > 0) and ("|cFFC878FF-" .. NS.FormatMoney(cTot, true) .. "|r") or "|cFFC878FFCrafted|r")
+                row.feeTxt:SetText("Mats")
+                row.gainTxt:SetText("|cFFC878FFShuffle|r")
                 row.roiTxt:SetText("")
             elseif isFee then
                 local dep = e.ahCut or e.netTotal or e.gross or 0
@@ -451,10 +465,32 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
             end
 
             row.altTxt:SetText(e.character or "Alt")
-            row.srcTxt:SetText(e.source or "AH")
+            if e.type == "SELL" then
+                local effCat = e.categoryOverride or e.category or (e.profit ~= nil and "FLIP" or "FARMED")
+                if effCat == "SHUFFLE" then
+                    row.srcTxt:SetText("|cFFC878FFShuf|r")
+                elseif effCat == "FLIP" then
+                    row.srcTxt:SetText("|cFF42A8FAFlip|r")
+                elseif effCat == "MIXED" then
+                    row.srcTxt:SetText("|cFF42C8FAMixed|r")
+                else
+                    row.srcTxt:SetText("|cFFE6B84CFarm|r")
+                end
+            else
+                row.srcTxt:SetText(e.source or "AH")
+            end
 
-            row:SetScript("OnClick", function()
-                if e.itemID and e.itemID > 0 and onOpenItem then
+            row:SetScript("OnClick", function(_, btn)
+                if btn == "RightButton" and e.type == "SELL" and e.id then
+                    local cur = e.categoryOverride
+                    local nxt = (cur == nil and "SHUFFLE")
+                        or (cur == "SHUFFLE" and "FLIP")
+                        or (cur == "FLIP" and "FARMED")
+                        or nil
+                    NS.DB:SetLedgerEntryCategory(e.id, nxt)
+                    local lbl = nxt or "Auto"
+                    NS.Print(string.format("Tagged sale #%d (%s x%d) -> |cFFC878FF%s|r (right-click to cycle).", e.id, e.name or "Item", e.qty or 1, lbl))
+                elseif e.itemID and e.itemID > 0 and onOpenItem then
                     onOpenItem(e.itemID)
                 end
             end)

@@ -733,6 +733,68 @@ function NS.RunSelfTests()
     AssertEq("SyncStock left 150 fish on Investor (and kept 200 on Timbits)", mockNW.investments[13754].qty, 350)
     AssertTrue("SyncStock cleared equipped 0-qty bag cleanly", mockNW.investments[254035] == nil)
 
+    -- 26. v2.8.0 3-Category Accounting (Flips, Shuffles with Master Chef Procs, Farmed & Mixed Sales)
+    local mockCatMkt = {
+        ledger = {},
+        ledgerNextId = 1,
+        investments = {
+            [13754] = {
+                qty = 100, avgCost = 80, totalCost = 8000, realizedProfit = 0, holder = "Timbits",
+                byChar = { Timbits = { qty = 100, avgCost = 80, totalCost = 8000, realizedProfit = 0 } },
+                byCategory = { FLIP = { qty = 100, totalCost = 8000, avgCost = 80 }, SHUFFLE = { qty = 0, totalCost = 0, avgCost = 0 } },
+            },
+            [13931] = {
+                qty = 50, avgCost = 150, totalCost = 7500, realizedProfit = 0, holder = "Investor",
+                byChar = { Investor = { qty = 50, avgCost = 150, totalCost = 7500, realizedProfit = 0 } },
+                byCategory = { FLIP = { qty = 50, totalCost = 7500, avgCost = 150 }, SHUFFLE = { qty = 0, totalCost = 0, avgCost = 0 } },
+            },
+        },
+        vendorPrices = {},
+        categoryOverrides = {},
+        history = {},
+        charGold = {},
+        charGroups = {},
+    }
+    NS.DB:RecordVendorPrice(3713, 144, mockCatMkt) -- Honored Soothing Spices = 1s 44c
+    AssertEq("Vendor price recorded (Soothing Spices 1s 44c)", NS.DB:GetVendorPrice(3713, mockCatMkt), 144)
+
+    -- Cook 10 Raw Glossy Mightfish (80c) + 10 Soothing Spices (144c) -> 15 Cooked (Master Chef +50% proc!)
+    local okCraft1, recCraft1 = NS.DB:RecordLedgerCraft(13927, 15, { { itemID = 13754, qty = 10 }, { itemID = 3713, qty = 10 } }, { character = "Timbits", ts = baseNow - 50 }, mockCatMkt)
+    AssertTrue("Craft shuffle recorded", okCraft1 == true and recCraft1 ~= nil)
+    AssertEq("Raw Glossy Mightfish deducted from 100 -> 90", mockCatMkt.investments[13754].qty, 90)
+    AssertEq("Crafted 15 Cooked Glossy Mightfish cost basis = 2240c", mockCatMkt.investments[13927].totalCost, 2240)
+    AssertEq("Crafted avg cost with +50% proc = 149c", mockCatMkt.investments[13927].avgCost, 149)
+
+    -- Batch craft 5 more within 90s -> coalesces into ONE tidy CRAFT row
+    NS.DB:RecordLedgerCraft(13927, 5, { { itemID = 13754, qty = 5 }, { itemID = 3713, qty = 5 } }, { character = "Timbits", ts = baseNow - 30 }, mockCatMkt)
+    AssertEq("Batch crafts coalesced into 1 CRAFT row (qty=20)", #mockCatMkt.ledger == 1 and mockCatMkt.ledger[1].qty, 20)
+
+    -- Sell 20 Cooked Glossy Mightfish @ 280c gross (14c cut -> 5320c net) -> pure SHUFFLE sale
+    local okSaleS, recSaleS = NS.DB:RecordLedgerSale(13927, 20, 5600, 280, { character = "Investor", ts = baseNow - 20 }, mockCatMkt)
+    AssertTrue("Shuffle sale recorded", okSaleS == true and recSaleS ~= nil)
+    AssertEq("Cooked Glossy Mightfish tagged SHUFFLE", recSaleS.category, "SHUFFLE")
+    AssertEq("Cooked Glossy Mightfish real shuffle profit (5320 - 3360 = +1960c)", recSaleS.profit, 1960)
+
+    -- Also craft 50 Nightfin Soup on top of 50 FLIP Nightfin Soup, then sell 80 -> MIXED (50 FLIP + 30 SHUFFLE)
+    NS.DB:RecordLedgerCraft(13931, 50, { { itemID = 159, qty = 50, vendorUnitCost = 5 } }, { character = "Timbits", explicitCostCopper = 6000, ts = baseNow - 15 }, mockCatMkt)
+    local _, recSaleM = NS.DB:RecordLedgerSale(13931, 80, 24000, 1200, { character = "Investor", ts = baseNow - 10 }, mockCatMkt)
+    AssertEq("Mixed Nightfin Soup sale tagged MIXED", recSaleM.category, "MIXED")
+    AssertEq("Mixed Nightfin Soup FLIP slice = 50", recSaleM.catSplit and recSaleM.catSplit.FLIP and recSaleM.catSplit.FLIP.qty, 50)
+    AssertEq("Mixed Nightfin Soup SHUFFLE slice = 30", recSaleM.catSplit and recSaleM.catSplit.SHUFFLE and recSaleM.catSplit.SHUFFLE.qty, 30)
+
+    -- Sell 10 farmed herbs (no stock) -> FARMED
+    local _, recSaleF = NS.DB:RecordLedgerSale(2447, 10, 1500, 75, { character = "Investor", ts = baseNow - 5 }, mockCatMkt)
+    AssertEq("Untracked herb sale tagged FARMED", recSaleF.category, "FARMED")
+
+    local shufList = NS.DB:GetItemProfitSummaries({ categoryFilter = "SHUFFLE", marketOverride = mockCatMkt })
+    local farmList = NS.DB:GetItemProfitSummaries({ categoryFilter = "FARMED", marketOverride = mockCatMkt })
+    AssertEq("SHUFFLE filter returns 2 items (Mightfish + Nightfin Soup)", #shufList, 2)
+    AssertEq("FARMED filter returns 1 item (Peacebloom)", #farmList, 1)
+
+    NS.DB:SetItemCategoryOverride(2447, "SHUFFLE", mockCatMkt)
+    local farmAfterOvr = NS.DB:GetItemProfitSummaries({ categoryFilter = "FARMED", marketOverride = mockCatMkt })
+    AssertEq("Right-click override moved Peacebloom out of FARMED", #farmAfterOvr, 0)
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then

@@ -639,6 +639,7 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
     frame:Hide()
 
     local selectedDays = nil        -- 1 (Today), 7, 30, nil (All Time)
+    local categoryFilter = "ALL"    -- "ALL", "FLIP", "SHUFFLE", "FARMED"
     local outcomeFilter = "ALL"     -- "ALL", "WINNERS", "LOSERS"
     local sortCol = "totalPnL"      -- "name", "bought", "sold", "onHand", "realized", "totalPnL"
     local sortAsc = false
@@ -704,10 +705,10 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     local tfBtns = {}
     local tfDefs = {
-        { key = "TODAY", days = 1,   label = "Today", w = 46 },
-        { key = "7D",    days = 7,   label = "7D",    w = 30 },
-        { key = "30D",   days = 30,  label = "30D",   w = 34 },
-        { key = "ALL",   days = nil, label = "All",   w = 30 },
+        { key = "TODAY", days = 1,   label = "Today", w = 42 },
+        { key = "7D",    days = 7,   label = "7D",    w = 26 },
+        { key = "30D",   days = 30,  label = "30D",   w = 30 },
+        { key = "ALL",   days = nil, label = "All",   w = 26 },
     }
     local prev = nil
     for i = 1, #tfDefs do
@@ -726,26 +727,44 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
         prev = b
     end
 
+    local catBtns = {}
+    local catDefs = {
+        { id = "ALL",     label = "All",   w = 26 },
+        { id = "FLIP",    label = "Flips", w = 38 },
+        { id = "SHUFFLE", label = "Shuf",  w = 36 },
+        { id = "FARMED",  label = "Farm",  w = 38 },
+    }
+    for i = 1, #catDefs do
+        local def = catDefs[i]
+        local b = NS.CreateButton(ctrlBar, def.label, def.w, 22, false)
+        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 6 or 2, 0)
+        b:SetScript("OnClick", function()
+            categoryFilter = def.id
+            frame:Refresh()
+        end)
+        catBtns[def.id] = b
+        prev = b
+    end
+
     local outBtns = {}
     local outDefs = {
-        { id = "ALL",     label = "All",  w = 32 },
-        { id = "WINNERS", label = "Win",  w = 38 },
-        { id = "LOSERS",  label = "Loss", w = 40 },
+        { id = "WINNERS", label = "Win",  w = 32 },
+        { id = "LOSERS",  label = "Loss", w = 36 },
     }
     for i = 1, #outDefs do
         local def = outDefs[i]
         local b = NS.CreateButton(ctrlBar, def.label, def.w, 22, false)
-        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 8 or 2, 0)
+        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 6 or 2, 0)
         b:SetScript("OnClick", function()
-            outcomeFilter = def.id
+            outcomeFilter = (outcomeFilter == def.id) and "ALL" or def.id
             frame:Refresh()
         end)
         outBtns[def.id] = b
         prev = b
     end
 
-    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 114, 22, "Search...")
-    searchBox:SetPoint("LEFT", prev, "RIGHT", 8, 0)
+    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 88, 22, "Search...")
+    searchBox:SetPoint("LEFT", prev, "RIGHT", 6, 0)
     searchEB:HookScript("OnTextChanged", function(self)
         searchText = (self:GetText() or ""):lower():match("^%s*(.-)%s*$")
         frame:Refresh()
@@ -891,6 +910,7 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
         if rows[idx] then return rows[idx] end
         local r = CreateFrame("Button", nil, child)
         r:SetHeight(34)
+        r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 
         local bg = r:CreateTexture(nil, "BACKGROUND")
         bg:SetAllPoints()
@@ -1006,6 +1026,9 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
         for _, info in pairs(tfBtns) do
             info.btn:SetActiveState(info.days == selectedDays)
         end
+        for id, btn in pairs(catBtns) do
+            btn:SetActiveState(id == categoryFilter)
+        end
         for id, btn in pairs(outBtns) do
             btn:SetActiveState(id == outcomeFilter)
         end
@@ -1045,9 +1068,10 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
         })
 
         local allItems, totals = NS.DB:GetItemProfitSummaries({
-            days       = selectedDays,
-            charFilter = charFilter,
-            search     = searchText,
+            days           = selectedDays,
+            charFilter     = charFilter,
+            categoryFilter = categoryFilter,
+            search         = searchText,
         })
 
         -- Update Top KPI Banner
@@ -1161,8 +1185,15 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
             row.nameTxt:SetText(d.name or "Unknown Item")
 
             local subParts = {}
-            if d.buyCount > 0 or d.sellCount > 0 then
-                table.insert(subParts, string.format("%dB / %dS", d.buyCount, d.sellCount))
+            if d.categoryLabel and d.categoryLabel ~= "" then
+                table.insert(subParts, d.categoryLabel)
+            end
+            if d.buyCount > 0 or d.craftCount > 0 or d.sellCount > 0 then
+                if d.craftCount > 0 then
+                    table.insert(subParts, string.format("%dB/%dC/%dS", d.buyCount, d.craftCount, d.sellCount))
+                else
+                    table.insert(subParts, string.format("%dB / %dS", d.buyCount, d.sellCount))
+                end
             else
                 table.insert(subParts, "Held")
             end
@@ -1171,9 +1202,12 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
             end
             row.subTxt:SetText(table.concat(subParts, "  ·  "))
 
-            if d.buyQty > 0 then
-                row.buyTop:SetText("|cFF42A8FA" .. NS.FormatMoney(d.buyTotal, true) .. "|r")
-                row.buyBot:SetText(string.format("x%d @ %s", d.buyQty, NS.FormatMoney(d.avgBuy, true)))
+            local acqQty = d.acqQty or d.buyQty or 0
+            local acqTotal = d.acqTotal or d.buyTotal or 0
+            if acqQty > 0 then
+                local acqColor = (d.craftQty and d.craftQty > 0 and (d.buyQty or 0) == 0) and "|cFFC878FF" or "|cFF42A8FA"
+                row.buyTop:SetText(acqColor .. NS.FormatMoney(acqTotal, true) .. "|r")
+                row.buyBot:SetText(string.format("x%d @ %s", acqQty, NS.FormatMoney(d.avgBuy, true)))
             else
                 row.buyTop:SetText("|cFF8A7E6B--|r")
                 row.buyBot:SetText("")
@@ -1198,9 +1232,11 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
             if d.sellCount > 0 or d.matchedSellCount > 0 then
                 row.realTop:SetText(NS.FormatSignedMoney(d.realizedPnL, true))
                 if d.isFarmedOnly then
-                    row.realBot:SetText("Farmed")
+                    row.realBot:SetText("|cFFE6B84CFarmed|r")
                 elseif d.realizedRoiPct then
                     row.realBot:SetText(NS.FormatSignedPct(d.realizedRoiPct, 1))
+                elseif d.isShuffleOnly then
+                    row.realBot:SetText("|cFFC878FFShuffle|r")
                 else
                     row.realBot:SetText("")
                 end
@@ -1218,8 +1254,17 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
                 row.totBot:SetText("")
             end
 
-            row:SetScript("OnClick", function()
-                if d.itemID and d.itemID > 0 and onOpenItem then
+            row:SetScript("OnClick", function(_, btn)
+                if btn == "RightButton" and d.itemID and d.itemID > 0 then
+                    local cur = NS.DB:GetItemCategoryOverride(d.itemID)
+                    local nxt = (cur == nil and "SHUFFLE")
+                        or (cur == "SHUFFLE" and "FLIP")
+                        or (cur == "FLIP" and "FARMED")
+                        or nil
+                    NS.DB:SetItemCategoryOverride(d.itemID, nxt)
+                    local lbl = nxt or "Auto"
+                    NS.Print(string.format("Tagged |cFFFFD100%s|r -> |cFFC878FF%s|r (right-click row to cycle Auto/Shuffle/Flip/Farmed).", d.name or "Item", lbl))
+                elseif d.itemID and d.itemID > 0 and onOpenItem then
                     onOpenItem(d.itemID)
                 end
             end)

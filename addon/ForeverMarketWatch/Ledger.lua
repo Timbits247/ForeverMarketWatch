@@ -35,6 +35,10 @@ local pendingMailSales = {}
 -- Recent buyer mail signatures (survives RefreshInboxSnapshot() during Blizzard "Open All"
 -- retries so already-matched non-commodity buyouts never fall through to duplicate MAIL buys).
 local recentBuyerMailSigs = {}
+-- Active TradeSkill craft / shuffle context (populated by C_TradeSkillUI.CraftRecipe / DoTradeSkill
+-- and consumed on CHAT_MSG_LOOT "You create: ..." so even Master Chef +50% procs log exact output!).
+local activeCraft = nil
+local craftAnnouncePending = nil
 local lastKnownMoney = 0
 
 local function GetSafeMaxStack(itemID)
@@ -863,6 +867,150 @@ function Ledger:Init()
                 ProcessCollectedMail(mailIndex, "AUTO")
             end)
         end
+
+        -- 2b. Hook TradeSkill crafting (Modern C_TradeSkillUI + legacy DoTradeSkill) for automatic Shuffles
+        if C_TradeSkillUI and C_TradeSkillUI.CraftRecipe then
+            hooksecurefunc(C_TradeSkillUI, "CraftRecipe", function(recipeID, numCasts)
+                if not IsTrackingEnabled() or not recipeID then return end
+                local schematic = C_TradeSkillUI.GetRecipeSchematic and C_TradeSkillUI.GetRecipeSchematic(recipeID, false) or nil
+                local outID = schematic and tonumber(schematic.outputItemID) or nil
+                if (not outID or outID <= 0) and C_TradeSkillUI.GetRecipeItemLink then
+                    local ok, link = pcall(C_TradeSkillUI.GetRecipeItemLink, recipeID)
+                    if ok and link and NS.Compat then
+                        outID = NS.Compat.ParseItemID(link)
+                    end
+                end
+                if not outID or outID <= 0 then return end
+
+                local reagents = {}
+                if schematic and type(schematic.reagentSlotSchematics) == "table" then
+                    local basicType = (Enum and Enum.CraftingReagentType and Enum.CraftingReagentType.Basic) or nil
+                    for i = 1, #schematic.reagentSlotSchematics do
+                        local slot = schematic.reagentSlotSchematics[i]
+                        local isBasic = (basicType == nil) or (slot.reagentType == nil) or (slot.reagentType == basicType) or (slot.required == true)
+                        if isBasic and (tonumber(slot.quantityRequired) or 0) > 0 and type(slot.reagents) == "table" and slot.reagents[1] then
+                            local rID = tonumber(slot.reagents[1].itemID)
+                            if rID and rID > 0 then
+                                table.insert(reagents, { itemID = rID, qty = math.floor(slot.quantityRequired + 0.5) })
+                            end
+                        end
+                    end
+                end
+
+                activeCraft = {
+                    recipeID       = recipeID,
+                    outputItemID   = outID,
+                    reagents       = reagents,
+                    baseQty        = (schematic and tonumber(schematic.quantityMin)) or 1,
+                    remainingCasts = math.max(1, tonumber(numCasts) or 1),
+                    ts             = (time and time()) or 0,
+                }
+            end)
+        end
+
+        if DoTradeSkill then
+            hooksecurefunc("DoTradeSkill", function(index, repeatCount)
+                if not IsTrackingEnabled() or not index or not GetTradeSkillItemLink then return end
+                local outLink = GetTradeSkillItemLink(index)
+                local outID = outLink and NS.Compat and NS.Compat.ParseItemID(outLink) or nil
+                if not outID or outID <= 0 then return end
+
+                local reagents = {}
+                local numReag = (GetTradeSkillNumReagents and GetTradeSkillNumReagents(index)) or 0
+                for r = 1, numReag do
+                    local rLink = GetTradeSkillReagentItemLink and GetTradeSkillReagentItemLink(index, r) or nil
+                    local rID = rLink and NS.Compat and NS.Compat.ParseItemID(rLink) or nil
+                    local _, _, reqCount = GetTradeSkillReagentInfo and GetTradeSkillReagentInfo(index, r)
+                    if rID and rID > 0 and (tonumber(reqCount) or 0) > 0 then
+                        table.insert(reagents, { itemID = rID, qty = math.floor(reqCount + 0.5) })
+                    end
+                end
+
+                local minMade = (GetTradeSkillNumMade and GetTradeSkillNumMade(index)) or 1
+                activeCraft = {
+                    recipeID       = index,
+                    outputItemID   = outID,
+                    reagents       = reagents,
+                    baseQty        = math.max(1, tonumber(minMade) or 1),
+                    remainingCasts = math.max(1, tonumber(repeatCount) or 1),
+                    ts             = (time and time()) or 0,
+                }
+            end)
+        end
+    end
+
+    -- Helper: Scan merchant vendor prices (captures exact Honored / Bartering discounts)
+    local function CaptureMerchantVendorPrices()
+        if NS.DB:IsDemoMode() or not GetMerchantNumItems or not GetMerchantItemInfo then return end
+        local n = GetMerchantNumItems() or 0
+        for i = 1, n do
+            local link = GetMerchantItemLink and GetMerchantItemLink(i) or nil
+            local itemID = link and NS.Compat and NS.Compat.ParseItemID(link) or nil
+            if itemID and itemID > 0 then
+                local _, _, price, quantity = GetMerchantItemInfo(i)
+                local p = tonumber(price) or 0
+                local q = math.max(1, tonumber(quantity) or 1)
+                if p > 0 then
+                    NS.DB:RecordVendorPrice(itemID, math.max(1, math.floor((p / q) + 0.5)))
+                end
+            end
+        end
+    end
+
+    -- Helper: Parse CHAT_MSG_LOOT "You create: [Item]xN." to record exact Shuffle output (incl. bonus procs!)
+    local createPrefix = "You create:"
+    if type(LOOT_ITEM_CREATED_SELF) == "string" then
+        local p = LOOT_ITEM_CREATED_SELF:match("^(.-)%%s")
+        if p and p ~= "" then createPrefix = p:match("^%s*(.-)%s*$") end
+    end
+
+    local function OnLootMessage(msg)
+        if not IsTrackingEnabled() or not activeCraft or type(msg) ~= "string" then return end
+        if not msg:find(createPrefix, 1, true) then return end
+
+        local now = (time and time()) or 0
+        if (now - (activeCraft.ts or 0)) > 20 then
+            activeCraft = nil
+            return
+        end
+
+        local itemID = tonumber(msg:match("|Hitem:(%d+):"))
+        if not itemID or itemID ~= activeCraft.outputItemID then return end
+
+        local createdQty = tonumber(msg:match("|h|r%s*[xX](%d+)")) or 1
+        createdQty = math.max(1, math.floor(createdQty + 0.5))
+
+        activeCraft.ts = now
+        activeCraft.remainingCasts = math.max(0, (activeCraft.remainingCasts or 1) - 1)
+
+        local ok, rec = NS.DB:RecordLedgerCraft(itemID, createdQty, activeCraft.reagents, {
+            source = "SHUFFLE",
+        })
+        if ok and rec and ShouldAnnounce() then
+            -- Debounce batch craft announcements (1 clean line 3s after batch finishes, zero spam!)
+            craftAnnouncePending = {
+                rec = rec,
+                ts  = now,
+            }
+            if C_Timer and C_Timer.After then
+                local stampedTs = now
+                C_Timer.After(3.0, function()
+                    if craftAnnouncePending and craftAnnouncePending.ts == stampedTs then
+                        local r = craftAnnouncePending.rec
+                        craftAnnouncePending = nil
+                        if r then
+                            NS.Print(string.format(
+                                "|cFFC878FF[SHUFFLE]|r Crafted %dx %s @ %s avg (%s total)",
+                                r.qty or 1,
+                                NS.SanitizeText(r.name or "Item", 80),
+                                NS.FormatMoney(r.unitPrice or 0, true),
+                                NS.FormatMoney(r.netTotal or 0, true)
+                            ))
+                        end
+                    end
+                end)
+            end
+        end
     end
 
     -- 3. Event listener (wait until PLAYER_ENTERING_WORLD before recording gold;
@@ -880,6 +1028,8 @@ function Ledger:Init()
     eventFrame:RegisterEvent("MAIL_INBOX_UPDATE")
     eventFrame:RegisterEvent("MAIL_CLOSED")
     eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
+    eventFrame:RegisterEvent("MERCHANT_SHOW")
+    eventFrame:RegisterEvent("CHAT_MSG_LOOT")
 
     eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if event == "PLAYER_ENTERING_WORLD" then
@@ -933,6 +1083,10 @@ function Ledger:Init()
             auctionCache = {}
             auctionCacheCount = 0
             CaptureCurrentGold(false)
+        elseif event == "MERCHANT_SHOW" then
+            CaptureMerchantVendorPrices()
+        elseif event == "CHAT_MSG_LOOT" then
+            OnLootMessage(arg1)
         end
     end)
 end
