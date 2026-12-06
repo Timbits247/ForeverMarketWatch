@@ -678,6 +678,61 @@ function NS.RunSelfTests()
         ForeverMarketWatchDB.markets[mockFullKey] = nil
     end
 
+    -- 25. v8 Net Worth Integrity: Non-Stackable Qty Clamp, Dup MAIL Buy Purge, Alt Item Mail Transfer & Bag/AH Stock Sync
+    local mockNW = {
+        ledger = {
+            { id = 1, ts = baseNow - 300, type = "BUY", itemID = 254035, name = "Mageweave Reagent Bag", qty = 32, unitPrice = 1248, gross = 39950, ahCut = 0, netTotal = 39950, character = "Investor", source = "AH" },
+            { id = 2, ts = baseNow - 250, type = "BUY", itemID = 18712,  name = "Arena Vambraces",       qty = 1,  unitPrice = 45018, gross = 45018, ahCut = 0, netTotal = 45018, character = "Timbits", source = "AH" },
+            { id = 3, ts = baseNow - 200, type = "BUY", itemID = 18712,  name = "Arena Vambraces",       qty = 1,  unitPrice = 45018, gross = 45018, ahCut = 0, netTotal = 45018, character = "Timbits", source = "MAIL" },
+        },
+        investments = {
+            [254035] = {
+                qty = 32, avgCost = 1248, totalCost = 39950, realizedProfit = 0, holder = "Investor",
+                byChar = { Investor = { qty = 32, avgCost = 1248, totalCost = 39950, realizedProfit = 0 } },
+            },
+            [13754] = {
+                qty = 500, avgCost = 100, totalCost = 50000, realizedProfit = 0, holder = "Investor",
+                byChar = { Investor = { qty = 500, avgCost = 100, totalCost = 50000, realizedProfit = 0 } },
+            },
+        },
+        pendingMailMatches = {
+            { itemID = 254035, qty = 31, total = 39950, ts = baseNow - 300 },
+        },
+        history = {
+            [254035] = { intraday = { { baseNow - 60, 42000, 42000, 42000, 5 } }, daily = {} },
+            [13754]  = { intraday = { { baseNow - 60, 100, 100, 100, 500 } }, daily = {} },
+        },
+        charGold = {
+            Investor = {
+                current = 500000,
+                invValue = 1324300,
+                updatedAt = baseNow - 60,
+                history = {
+                    { baseNow - 500, 500000, 47500 },
+                    { baseNow - 200, 500000, 1284400 },
+                },
+            },
+        },
+        charGroups = {},
+    }
+    local san = NS.DB:SanitizeAccountingAnomalies(mockNW)
+    AssertEq("v8 sanitizer clamped 1 non-stackable bag buy", san.clampedBuys, 1)
+    AssertEq("v8 sanitizer purged 1 duplicate MAIL buy", san.purgedDupBuys, 1)
+    AssertEq("v8 sanitizer fixed Mageweave Reagent Bag ledger qty to 1", mockNW.ledger[1] and mockNW.ledger[1].qty, 1)
+    AssertEq("v8 sanitizer fixed Mageweave Reagent Bag active inv qty to 1", mockNW.investments[254035] and mockNW.investments[254035].qty, 1)
+    AssertEq("v8 sanitizer cleaned phantom chart spike", san.fixedHistoryPoints, 1)
+    AssertTrue("v8 sanitizer did NOT resurrect deleted Arena Vambraces", mockNW.investments[18712] == nil)
+
+    local movedFish = NS.DB:TransferInvestmentBetweenChars(13754, 200, "Investor", "Timbits", mockNW)
+    AssertEq("Alt mail moved 200 fish Investor -> Timbits", movedFish, 200)
+    AssertEq("Investor fish remaining is 300", mockNW.investments[13754].byChar.Investor.qty, 300)
+    AssertEq("Timbits fish received is 200", mockNW.investments[13754].byChar.Timbits.qty, 200)
+
+    local syncRes = NS.DB:SyncStockWithBagsAndAH("Investor", mockNW, { [13754] = 150 })
+    AssertEq("SyncStock trimmed 2 items on Investor (1 bag + 150 fish)", syncRes.trimmedItems, 2)
+    AssertEq("SyncStock left 150 fish on Investor (and kept 200 on Timbits)", mockNW.investments[13754].qty, 350)
+    AssertTrue("SyncStock cleared equipped 0-qty bag cleanly", mockNW.investments[254035] == nil)
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then

@@ -32,7 +32,37 @@ local inboxSnapshot = {}
 -- Prevents duplicate SELL logging when Blizzard "Open All" or rapid clicks retry a mail
 -- before MAIL_INBOX_UPDATE removes it from the client inbox.
 local pendingMailSales = {}
+-- Recent buyer mail signatures (survives RefreshInboxSnapshot() during Blizzard "Open All"
+-- retries so already-matched non-commodity buyouts never fall through to duplicate MAIL buys).
+local recentBuyerMailSigs = {}
 local lastKnownMoney = 0
+
+local function GetSafeMaxStack(itemID)
+    if not itemID or itemID <= 0 then return nil end
+    if C_Item and C_Item.GetItemMaxStackSizeByID then
+        local ms = tonumber(C_Item.GetItemMaxStackSizeByID(itemID))
+        if ms and ms >= 1 then return ms end
+    end
+    if NS.Compat and NS.Compat.GetItemInfo then
+        local _, _, _, _, _, _, _, stackCount = NS.Compat.GetItemInfo(itemID)
+        local ms = tonumber(stackCount)
+        if ms and ms >= 1 then return ms end
+    end
+    return nil
+end
+
+local function ClampAuctionItemQty(itemID, rawQty)
+    local qty = math.max(1, math.floor((tonumber(rawQty) or 1) + 0.5))
+    local maxStack = GetSafeMaxStack(itemID)
+    if maxStack and maxStack <= 1 then
+        -- Non-stackable items (bags, armor, weapons, recipes) can NEVER be >1 per auction.
+        -- Guards against WoW: Forever GetItemSearchResultInfo returning slot/aggregate counts (e.g. 32 on 32-slot bags).
+        return 1
+    elseif maxStack and qty > maxStack then
+        return maxStack
+    end
+    return qty
+end
 
 local function IsTrackingEnabled()
     if NS.DB:IsDemoMode() then return false end
@@ -220,7 +250,7 @@ local function CacheItemSearchResults(itemKey)
                 end
                 auctionCache[info.auctionID] = {
                     itemID = id,
-                    qty    = math.max(1, info.quantity or 1),
+                    qty    = ClampAuctionItemQty(id, info.quantity),
                     buyout = info.buyoutAmount or 0,
                     bid    = info.bidAmount or info.minBid or 0,
                 }
@@ -243,11 +273,12 @@ local function CheckPendingBidMoney()
     if spent >= b.totalPrice and b.totalPrice > 0 then
         pendingBid = nil
         if not IsTrackingEnabled() then return end
-        local ok, rec = NS.DB:RecordLedgerBuy(b.itemID, b.qty, b.totalPrice, {
+        local safeQty = ClampAuctionItemQty(b.itemID, b.qty)
+        local ok, rec = NS.DB:RecordLedgerBuy(b.itemID, safeQty, b.totalPrice, {
             source = "AH",
         })
         if ok and rec then
-            NS.DB:AddPendingMailMatch(b.itemID, b.qty, b.totalPrice, rec.ts)
+            NS.DB:AddPendingMailMatch(b.itemID, safeQty, b.totalPrice, rec.ts)
             AnnounceBuy(rec)
         end
     end
@@ -545,16 +576,36 @@ local function ProcessCollectedMail(mailIndex, mode)
 
         if paid <= 0 then return end
 
+        local now = (time and time()) or 0
+        for sigKey, sigTs in pairs(recentBuyerMailSigs) do
+            if (now - sigTs) > 120 then
+                recentBuyerMailSigs[sigKey] = nil
+            end
+        end
+        local safeCount = ClampAuctionItemQty(itemID, snap.count)
+        local buyerSig = string.format("%d|%d|%d|%s", itemID or 0, safeCount, paid, snap.playerName or "")
+        if recentBuyerMailSigs[buyerSig] then
+            -- Blizzard "Open All" retried this exact buyer mail after MAIL_INBOX_UPDATE
+            return
+        end
+
         if itemID then
-            local fullyMatched = NS.DB:ConsumePendingMailMatch(itemID, snap.count, paid)
+            local fullyMatched = NS.DB:ConsumePendingMailMatch(itemID, safeCount, paid)
             if fullyMatched then
                 -- Non-commodity buyout already auto-logged live at the AH; skip duplicate
+                recentBuyerMailSigs[buyerSig] = now
+                return
+            end
+            if NS.DB.HasRecentAHBuy and NS.DB:HasRecentAHBuy(itemID, safeCount, paid, 600) then
+                -- Already logged live at the AH within the last 10m (e.g. across a /reload)
+                recentBuyerMailSigs[buyerSig] = now
                 return
             end
         end
 
+        recentBuyerMailSigs[buyerSig] = now
         -- Non-commodity offline bid win (e.g. BoE gear/weapon/recipe won while offline)
-        local ok, rec = NS.DB:RecordLedgerBuy(itemID, snap.count, paid, {
+        local ok, rec = NS.DB:RecordLedgerBuy(itemID, safeCount, paid, {
             name         = snap.itemName,
             icon         = snap.icon,
             counterparty = snap.playerName,
@@ -739,18 +790,59 @@ function Ledger:Init()
     if hooksecurefunc then
         if SendMail then
             hooksecurefunc("SendMail", function(recipient)
-                if NS.DB:IsDemoMode() or not GetSendMailMoney then return end
-                local money = tonumber(GetSendMailMoney()) or 0
-                if money > 0 and type(recipient) == "string" and recipient ~= "" then
-                    local sameRealm, shortRecipient = IsSameRealmCharacter(recipient)
-                    if sameRealm and shortRecipient ~= "" then
-                        local isKnown, canonName = NS.DB:IsKnownCharacter(shortRecipient)
-                        if isKnown then
-                            local me = (UnitName and UnitName("player")) or "Alt"
-                            local ok = NS.DB:RecordGoldTransfer(me, canonName, money)
-                            if ok then
-                                AnnounceTransfer(me, canonName, money)
+                if NS.DB:IsDemoMode() or type(recipient) ~= "string" or recipient == "" then return end
+                local sameRealm, shortRecipient = IsSameRealmCharacter(recipient)
+                if not sameRealm or shortRecipient == "" then return end
+                local isKnown, canonName = NS.DB:IsKnownCharacter(shortRecipient)
+                if not isKnown then return end
+
+                local me = (UnitName and UnitName("player")) or "Alt"
+                if canonName:lower() == me:lower() then return end
+
+                -- 1. Track alt-to-alt gold transfer
+                local money = (GetSendMailMoney and tonumber(GetSendMailMoney())) or 0
+                if money > 0 then
+                    local ok = NS.DB:RecordGoldTransfer(me, canonName, money)
+                    if ok then
+                        AnnounceTransfer(me, canonName, money)
+                    end
+                end
+
+                -- 2. Track alt-to-alt item transfers so cost basis & inventory move cleanly between alts
+                if GetSendMailItem and NS.DB.TransferInvestmentBetweenChars then
+                    local maxSend = ATTACHMENTS_MAX_SEND or 12
+                    local sentByItem = {}
+                    local sentNames = {}
+                    for slot = 1, maxSend do
+                        local sName, sArg2, sArg3, sArg4 = GetSendMailItem(slot)
+                        if sName then
+                            local itemLink = GetSendMailItemLink and GetSendMailItemLink(slot) or nil
+                            local itemID = (itemLink and NS.Compat and NS.Compat.ParseItemID(itemLink)) or nil
+                            local slotCount = 1
+                            -- WoW Modern/Forever: (name, itemID, texture, count, ...); legacy: (name, texture, count, ...)
+                            if type(sArg2) == "number" and type(sArg4) == "number" then
+                                if not itemID then itemID = sArg2 end
+                                slotCount = sArg4
+                            else
+                                slotCount = tonumber(sArg3) or 1
                             end
+                            slotCount = math.max(1, math.floor((tonumber(slotCount) or 1) + 0.5))
+                            if itemID and itemID > 0 then
+                                sentByItem[itemID] = (sentByItem[itemID] or 0) + slotCount
+                                sentNames[itemID] = NS.SanitizeText(sName, 80)
+                            end
+                        end
+                    end
+                    for itemID, qty in pairs(sentByItem) do
+                        local moved = NS.DB:TransferInvestmentBetweenChars(itemID, qty, me, canonName)
+                        if moved and moved > 0 and ShouldAnnounce() then
+                            NS.Print(string.format(
+                                "|cFF42C8FA[ALT MAIL]|r Moved %dx %s (%s -> %s)",
+                                moved,
+                                sentNames[itemID] or ("Item #" .. tostring(itemID)),
+                                NS.SanitizeText(me, 32),
+                                NS.SanitizeText(canonName, 32)
+                            ))
                         end
                     end
                 end

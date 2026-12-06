@@ -296,17 +296,34 @@ local function HandleSlashCommand(msg)
             NS.ToggleDemoMode()
             Standalone:Show()
         end
+    elseif cmd == "syncstock" or cmd == "syncbags" then
+        local res = NS.DB:SyncStockWithBagsAndAH()
+        if res and (res.trimmedItems or 0) > 0 then
+            NS.Print(string.format(
+                "Synced stock with Bags & AH: trimmed %d phantom/used unit(s) across %d item(s) (%s removed from Net Worth).",
+                res.trimmedUnits or 0,
+                res.trimmedItems or 0,
+                NS.FormatMoney(res.trimmedValue or 0, true)
+            ))
+        else
+            NS.Print("Stock is already in sync with your current character's Bags & Active AH.")
+        end
     elseif cmd == "repair" then
+        local san = NS.DB:SanitizeAccountingAnomalies()
         local stats = NS.DB:RebuildAccountingFromLedger(true)
         local zRemoved, zRestored = NS.DB:CleanGoldLogoutZeros()
-        NS.Print(string.format("Accounting rebuilt: purged %d duplicate mail rows, replayed %d trades, removed %d fake logout 0c spikes (restored %d alt balances).",
-            stats.purged or 0, stats.replayed or 0, zRemoved or 0, zRestored or 0))
+        NS.Print(string.format("Accounting rebuilt: fixed %d bad qty, purged %d duplicate mail rows, replayed %d trades, cleaned %d chart spikes & %d logout 0c spikes (restored %d alt balances).",
+            san and san.clampedBuys or 0,
+            (stats.purged or 0) + (san and san.purgedDupBuys or 0),
+            stats.replayed or 0,
+            san and san.fixedHistoryPoints or 0,
+            zRemoved or 0, zRestored or 0))
     elseif cmd == "test" then
         if NS.RunSelfTests then
             NS.RunSelfTests()
         end
     else
-        NS.Print("Commands: /fmw (toggle), /fmw fullscan, /fmw scan, /fmw add <name|link|id>, /fmw seed, /fmw repair, /fmw demo, /fmw test")
+        NS.Print("Commands: /fmw (toggle), /fmw fullscan, /fmw scan, /fmw syncstock, /fmw add <name|link|id>, /fmw seed, /fmw repair, /fmw demo, /fmw test")
     end
 end
 

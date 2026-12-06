@@ -148,6 +148,31 @@ function DB:Init()
         end
     end
 
+    -- One-time v8 accounting & Net Worth anomaly repair:
+    --   * Clamps non-stackable AH buys that logged bogus stack counts (e.g. 32-slot bag logged as qty=32)
+    --   * Purges duplicate Open-All non-commodity MAIL buys matching a live AH buy within 15m
+    --   * Clears stale pendingMailMatches & refreshes per-character invValue + removes phantom chart spikes
+    --   * Preserves any items the user manually deleted from Inventory!
+    if prevSchema > 0 and prevSchema < 8 then
+        local totalClamped, totalDupBuys, totalChartFixed = 0, 0, 0
+        for _, m in pairs(ForeverMarketWatchDB.markets) do
+            if type(m) == "table" then
+                local st = self:SanitizeAccountingAnomalies(m)
+                if st then
+                    totalClamped = totalClamped + (st.clampedBuys or 0)
+                    totalDupBuys = totalDupBuys + (st.purgedDupBuys or 0)
+                    totalChartFixed = totalChartFixed + (st.fixedHistoryPoints or 0)
+                end
+            end
+        end
+        if totalClamped > 0 or totalDupBuys > 0 or totalChartFixed > 0 then
+            NS.Print(string.format(
+                "Net Worth & Ledger repair: fixed %d bad non-stackable qty, purged %d duplicate mail buy(s), cleaned %d chart spike(s).",
+                totalClamped, totalDupBuys, totalChartFixed
+            ))
+        end
+    end
+
     -- Ensure current market exists, seed profession mats if not yet seeded,
     -- merge any synced Blizzard API feed data, and compact history.
     local market = self:GetActiveMarket()
@@ -701,10 +726,43 @@ function DB:LogInvestmentSale(itemID, soldQty, unitSaleCopper, skipLedger)
     return true, netProfit, inv
 end
 
+local function RebuildInvHolderString(inv)
+    if type(inv) ~= "table" or type(inv.byChar) ~= "table" then return end
+    local names = {}
+    for ch, cd in pairs(inv.byChar) do
+        if type(cd) == "table" and (cd.qty or 0) > 0 then
+            table.insert(names, ch)
+        end
+    end
+    table.sort(names)
+    if #names > 0 then
+        inv.holder = table.concat(names, ", ")
+    end
+end
+
+function DB:RefreshAllCharGoldInvValues(marketOverride)
+    local market = marketOverride or self:GetActiveMarket()
+    if type(market) ~= "table" or type(market.charGold) ~= "table" then return end
+    local now = (time and time()) or 0
+    for ch, rec in pairs(market.charGold) do
+        if type(rec) == "table" then
+            local iv = self:GetCharacterInventoryNetValue(ch, market)
+            rec.invValue = iv
+            if type(rec.history) == "table" and #rec.history > 0 then
+                local last = rec.history[#rec.history]
+                if type(last) == "table" and last[1] and math.abs(now - last[1]) < 600 then
+                    last[3] = iv
+                end
+            end
+        end
+    end
+end
+
 function DB:ClearInvestment(itemID)
     local market = self:GetActiveMarket()
     if market.investments and market.investments[itemID] then
         market.investments[itemID] = nil
+        self:RefreshAllCharGoldInvValues(market)
         NS:FireCallback("DATA_UPDATED", itemID, "INVESTMENT_CLEARED")
         return true
     end
@@ -724,8 +782,288 @@ function DB:UpdateInvestmentPosition(itemID, newQty, newAvgCost)
     inv.avgCost = avg
     inv.totalCost = q * avg
     inv.updatedAt = (time and time()) or 0
+
+    -- Keep per-character byChar splits synchronized so Net Worth updates accurately
+    if type(inv.byChar) == "table" then
+        if q == 0 then
+            for _, cb in pairs(inv.byChar) do
+                if type(cb) == "table" then
+                    cb.qty = 0
+                    cb.totalCost = 0
+                    cb.avgCost = avg
+                end
+            end
+        else
+            local sumCharQty = 0
+            local activeChars = {}
+            for ch, cb in pairs(inv.byChar) do
+                if type(cb) == "table" and (cb.qty or 0) > 0 then
+                    sumCharQty = sumCharQty + cb.qty
+                    table.insert(activeChars, ch)
+                end
+            end
+            table.sort(activeChars)
+            if sumCharQty > 0 and #activeChars > 0 then
+                local assigned = 0
+                for i = 1, #activeChars do
+                    local ch = activeChars[i]
+                    local cb = inv.byChar[ch]
+                    local share
+                    if i == #activeChars then
+                        share = math.max(0, q - assigned)
+                    else
+                        share = math.floor((cb.qty / sumCharQty) * q + 0.5)
+                        share = math.min(share, math.max(0, q - assigned))
+                    end
+                    assigned = assigned + share
+                    cb.qty = share
+                    cb.avgCost = avg
+                    cb.totalCost = share * avg
+                end
+            else
+                local me = (UnitName and UnitName("player")) or "Alt"
+                local cb = inv.byChar[me] or { realizedProfit = 0 }
+                cb.qty = q
+                cb.avgCost = avg
+                cb.totalCost = q * avg
+                inv.byChar[me] = cb
+            end
+        end
+        RebuildInvHolderString(inv)
+    end
+
+    self:RefreshAllCharGoldInvValues(market)
     NS:FireCallback("DATA_UPDATED", itemID, "INVESTMENT_UPDATED")
     return true
+end
+
+-- Moves tracked inventory quantity and proportional cost basis between two same-realm alts
+-- when items are mailed via SendMail (prevents stale per-alt Net Worth attribution).
+function DB:TransferInvestmentBetweenChars(itemID, qty, fromChar, toChar, marketOverride)
+    if demoModeActive and not marketOverride then return 0 end
+    itemID = tonumber(itemID)
+    qty = math.max(0, math.floor((tonumber(qty) or 0) + 0.5))
+    if not itemID or itemID <= 0 or qty <= 0 then return 0 end
+    if type(fromChar) ~= "string" or fromChar == "" or type(toChar) ~= "string" or toChar == "" then return 0 end
+    if fromChar:lower() == toChar:lower() then return 0 end
+
+    local market = marketOverride or self:GetActiveMarket()
+    local inv = market.investments and market.investments[itemID]
+    if type(inv) ~= "table" or (inv.qty or 0) <= 0 then return 0 end
+
+    if type(inv.byChar) ~= "table" then
+        inv.byChar = {
+            [fromChar] = {
+                qty            = inv.qty or 0,
+                avgCost        = inv.avgCost or 0,
+                totalCost      = inv.totalCost or ((inv.qty or 0) * (inv.avgCost or 0)),
+                realizedProfit = inv.realizedProfit or 0,
+            },
+        }
+    end
+
+    local fromKey = nil
+    local toKey = nil
+    local fromLower = fromChar:lower()
+    local toLower = toChar:lower()
+    for ch in pairs(inv.byChar) do
+        if ch:lower() == fromLower then fromKey = ch end
+        if ch:lower() == toLower then toKey = ch end
+    end
+
+    local fromData = fromKey and inv.byChar[fromKey] or nil
+    if not fromData or (fromData.qty or 0) <= 0 then return 0 end
+
+    local take = math.min(qty, fromData.qty)
+    if take <= 0 then return 0 end
+
+    local unitCost = (fromData.qty > 0 and fromData.totalCost and fromData.totalCost > 0)
+        and (fromData.totalCost / fromData.qty)
+        or (fromData.avgCost or inv.avgCost or 0)
+    local movedCost = math.floor((take * unitCost) + 0.5)
+    if take == fromData.qty and fromData.totalCost then
+        movedCost = fromData.totalCost
+    end
+
+    fromData.qty = fromData.qty - take
+    fromData.totalCost = math.max(0, (fromData.totalCost or 0) - movedCost)
+    if fromData.qty > 0 then
+        fromData.avgCost = math.floor((fromData.totalCost / fromData.qty) + 0.5)
+    else
+        fromData.totalCost = 0
+    end
+
+    toKey = toKey or toChar
+    local toData = inv.byChar[toKey]
+    if not toData then
+        toData = { qty = 0, avgCost = 0, totalCost = 0, realizedProfit = 0 }
+        inv.byChar[toKey] = toData
+    end
+    toData.qty = (toData.qty or 0) + take
+    toData.totalCost = (toData.totalCost or 0) + movedCost
+    toData.avgCost = (toData.qty > 0) and math.floor((toData.totalCost / toData.qty) + 0.5) or 0
+
+    inv.updatedAt = (time and time()) or 0
+    RebuildInvHolderString(inv)
+    self:RefreshAllCharGoldInvValues(market)
+    if not marketOverride then
+        NS:FireCallback("DATA_UPDATED", itemID, "INVESTMENT_UPDATED")
+    end
+    return take
+end
+
+-- Trims tracked inventory on the specified character (default: logged-in character) down to
+-- what is physically present in Bags (+ Bank if Bank frame is open) + Active AH Auctions.
+-- Clears phantom stock from cooked/crafted mats, equipped gear/bags, and consumed items.
+function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride)
+    if demoModeActive and not marketOverride then
+        return { trimmedItems = 0, trimmedUnits = 0, trimmedValue = 0 }
+    end
+    local market = marketOverride or self:GetActiveMarket()
+    local ch = (type(character) == "string" and character ~= "") and character or (UnitName and UnitName("player")) or ""
+    if ch == "" then
+        return { trimmedItems = 0, trimmedUnits = 0, trimmedValue = 0 }
+    end
+
+    local actualCounts = {}
+    if type(physicalOverride) == "table" then
+        for id, cnt in pairs(physicalOverride) do
+            actualCounts[tonumber(id)] = math.max(0, math.floor(tonumber(cnt) or 0))
+        end
+    else
+        -- 1. Scan Bags (0..NUM_BAG_SLOTS) + Bank (-1 and bank bags if Bank frame is open)
+        local bagIDs = {}
+        local maxBag = (NUM_BAG_SLOTS or 4)
+        for b = 0, maxBag do
+            table.insert(bagIDs, b)
+        end
+        if BankFrame and BankFrame.IsShown and BankFrame:IsShown() then
+            table.insert(bagIDs, -1)
+            local maxBankBag = (NUM_BANKBAGSLOTS or 6)
+            for b = maxBag + 1, maxBag + maxBankBag do
+                table.insert(bagIDs, b)
+            end
+        end
+
+        for bi = 1, #bagIDs do
+            local bagID = bagIDs[bi]
+            local numSlots = (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerNumSlots(bagID))
+                or (GetContainerNumSlots and GetContainerNumSlots(bagID))
+                or 0
+            for slot = 1, numSlots do
+                local itemID, stackCount
+                if C_Container and C_Container.GetContainerItemInfo then
+                    local info = C_Container.GetContainerItemInfo(bagID, slot)
+                    if type(info) == "table" then
+                        itemID = info.itemID
+                        stackCount = info.stackCount
+                    end
+                elseif GetContainerItemInfo then
+                    local _, cnt, _, _, _, _, _, _, _, id = GetContainerItemInfo(bagID, slot)
+                    itemID = id
+                    stackCount = cnt
+                end
+                if itemID and itemID > 0 then
+                    actualCounts[itemID] = (actualCounts[itemID] or 0) + math.max(1, tonumber(stackCount) or 1)
+                end
+            end
+        end
+
+        -- 2. Add Active Owned Auctions on this character
+        local owned = market.ownedAuctions
+        if type(owned) == "table" then
+            local chLower = ch:lower()
+            for oCh, oRec in pairs(owned) do
+                if type(oCh) == "string" and oCh:lower() == chLower and type(oRec) == "table" and type(oRec.list) == "table" then
+                    for i = 1, #oRec.list do
+                        local a = oRec.list[i]
+                        if type(a) == "table" and a.itemID and a.itemID > 0 then
+                            actualCounts[a.itemID] = (actualCounts[a.itemID] or 0) + math.max(1, tonumber(a.qty) or 1)
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    local cutRate = (NS.Analytics and NS.Analytics.GetAHCutRate()) or 0.05
+    local chLower = ch:lower()
+    local trimmedItems = 0
+    local trimmedUnits = 0
+    local trimmedValue = 0
+    local toDelete = {}
+
+    for itemID, inv in pairs(market.investments or {}) do
+        if type(inv) == "table" and type(inv.byChar) == "table" then
+            local matchedKey = nil
+            for cName in pairs(inv.byChar) do
+                if cName:lower() == chLower then
+                    matchedKey = cName
+                    break
+                end
+            end
+            local cb = matchedKey and inv.byChar[matchedKey] or nil
+            if cb and (cb.qty or 0) > 0 then
+                local realQty = actualCounts[itemID] or 0
+                if cb.qty > realQty then
+                    local diff = cb.qty - realQty
+                    local unitCost = (cb.qty > 0 and cb.totalCost and cb.totalCost > 0)
+                        and (cb.totalCost / cb.qty)
+                        or (cb.avgCost or inv.avgCost or 0)
+                    local hist = market.history and market.history[itemID] or nil
+                    local latest = hist and NS.Analytics and NS.Analytics.GetLatestPoint(hist) or nil
+                    local estUnit = (latest and latest.min and latest.min > 0)
+                        and math.floor((latest.min * (1 - cutRate)) + 0.5)
+                        or math.floor(unitCost + 0.5)
+
+                    cb.qty = realQty
+                    cb.totalCost = math.floor((realQty * unitCost) + 0.5)
+                    if realQty == 0 then cb.totalCost = 0 end
+
+                    -- Recompute aggregate inv.qty & inv.totalCost from all chars
+                    local newTotQty, newTotCost = 0, 0
+                    for _, other in pairs(inv.byChar) do
+                        if type(other) == "table" and (other.qty or 0) > 0 then
+                            newTotQty = newTotQty + other.qty
+                            newTotCost = newTotCost + (other.totalCost or (other.qty * (other.avgCost or inv.avgCost or 0)))
+                        end
+                    end
+                    inv.qty = newTotQty
+                    inv.totalCost = math.floor(newTotCost + 0.5)
+                    if newTotQty > 0 then
+                        inv.avgCost = math.floor((inv.totalCost / newTotQty) + 0.5)
+                    end
+                    inv.updatedAt = (time and time()) or 0
+                    RebuildInvHolderString(inv)
+
+                    if inv.qty == 0 and (inv.realizedProfit or 0) == 0 then
+                        table.insert(toDelete, itemID)
+                    end
+
+                    trimmedItems = trimmedItems + 1
+                    trimmedUnits = trimmedUnits + diff
+                    trimmedValue = trimmedValue + (diff * estUnit)
+                end
+            end
+        end
+    end
+
+    for i = 1, #toDelete do
+        market.investments[toDelete[i]] = nil
+    end
+
+    if trimmedItems > 0 then
+        self:RefreshAllCharGoldInvValues(market)
+        if not marketOverride then
+            NS:FireCallback("DATA_UPDATED", nil, "INVESTMENT_UPDATED")
+        end
+    end
+
+    return {
+        trimmedItems = trimmedItems,
+        trimmedUnits = trimmedUnits,
+        trimmedValue = trimmedValue,
+    }
 end
 
 --------------------------------------------------------------------------------
@@ -2391,12 +2729,49 @@ function DB:RebuildAccountingFromLedger(purgeDuplicates, marketOverride, silent)
         return (a.id or 0) < (b.id or 0)
     end)
 
+local function IsNonStackableItem(itemID, itemName)
+    if itemID and itemID > 0 then
+        if C_Item and C_Item.GetItemMaxStackSizeByID then
+            local ms = tonumber(C_Item.GetItemMaxStackSizeByID(itemID))
+            if ms and ms > 1 then return false end
+            if ms and ms == 1 then return true end
+        end
+        if NS.Compat and NS.Compat.GetItemInfo then
+            local _, _, _, _, _, _, _, stackCount = NS.Compat.GetItemInfo(itemID)
+            local ms = tonumber(stackCount)
+            if ms and ms > 1 then return false end
+            if ms and ms == 1 then return true end
+        end
+    end
+    if type(itemName) == "string" and itemName ~= "" then
+        local lo = itemName:lower()
+        if lo:find("reagent bag", 1, true) or lo:find("backpack", 1, true)
+            or lo:find("satchel", 1, true) or lo:find("quiver", 1, true)
+            or lo:find("ammo pouch", 1, true) or lo:find("herb bag", 1, true)
+            or lo:find("soul pouch", 1, true) or lo:find("mining bag", 1, true)
+            or lo:find("enchanting bag", 1, true)
+        then
+            return true
+        end
+    end
+    return false
+end
+
     -- 2. Identify which itemIDs have live AH buys or are stackable commodities
     local hasAHBuy = {}
     for i = 1, #market.ledger do
         local e = market.ledger[i]
         if e.type == "BUY" and e.source == "AH" and e.itemID then
             hasAHBuy[e.itemID] = true
+            -- Guard against legacy non-stackable AH buys that logged slot/aggregate counts (e.g. 32-slot bag)
+            if (tonumber(e.qty) or 0) > 1 and IsNonStackableItem(e.itemID, e.name) then
+                local tot = math.floor((tonumber(e.netTotal or e.gross) or 0) + 0.5)
+                e.qty = 1
+                if tot > 0 then
+                    e.unitPrice = tot
+                    e.costBasis = tot
+                end
+            end
         end
     end
 
@@ -2608,6 +2983,7 @@ function DB:RebuildAccountingFromLedger(purgeDuplicates, marketOverride, silent)
 
     -- Preserve manually cleared items that had 0 qty and no remaining ledger entries? No, only active rebuilt ones.
     market.investments = rebuiltInv
+    self:RefreshAllCharGoldInvValues(market)
 
     if not silent then
         NS:FireCallback("DATA_UPDATED", nil, "LEDGER_REBUILT")
@@ -2735,6 +3111,248 @@ function DB:ConsumePendingMailMatch(itemID, qty, totalPrice, nowTs)
     end
 
     return (remaining == 0), remaining
+end
+
+-- Checks whether a matching live AH BUY already exists in the ledger within `windowSecs`
+-- (backup deduplication guard for non-commodity MAIL buyer invoices across /reload).
+function DB:HasRecentAHBuy(itemID, qty, totalPrice, windowSecs, nowTs, marketOverride)
+    itemID = tonumber(itemID)
+    qty = math.floor((tonumber(qty) or 0) + 0.5)
+    totalPrice = math.floor((tonumber(totalPrice) or 0) + 0.5)
+    if not itemID or itemID <= 0 or qty <= 0 then return false end
+
+    local market = marketOverride or self:GetActiveMarket()
+    local ledger = market and market.ledger
+    if type(ledger) ~= "table" or #ledger == 0 then return false end
+
+    local now = nowTs or (time and time()) or 0
+    local win = windowSecs or 600
+    local me = (UnitName and UnitName("player")) or ""
+    local meLower = me:lower()
+
+    for i = #ledger, 1, -1 do
+        local e = ledger[i]
+        if type(e) == "table" then
+            local ets = tonumber(e.ts) or 0
+            if now > 0 and ets > 0 and (now - ets) > win then
+                break
+            end
+            if e.type == "BUY" and e.source == "AH" and tonumber(e.itemID) == itemID
+                and math.floor((tonumber(e.qty) or 0) + 0.5) == qty
+            then
+                local eTot = math.floor((tonumber(e.netTotal or e.gross) or 0) + 0.5)
+                local sameChar = (meLower == "") or (tostring(e.character or ""):lower() == meLower)
+                if sameChar and (totalPrice <= 0 or math.abs(eTot - totalPrice) <= math.max(5, qty)) then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+-- Non-destructive accounting & Net Worth anomaly sanitizer (v8 schema migration):
+--   1. Clamps non-stackable AH buys that logged bogus stack counts (e.g. 32-slot bag logged as qty=32)
+--   2. Purges duplicate Open-All non-commodity MAIL buys matching a live AH buy within 15m
+--   3. Clears stale pendingMailMatches for non-stackable items
+--   4. Adjusts active investments ONLY for items still present (never resurrects manually deleted items!)
+--   5. Cleans phantom chart spikes in charGold.history caused by clamped qty bugs & refreshes invValue
+function DB:SanitizeAccountingAnomalies(marketOverride)
+    if demoModeActive and not marketOverride then
+        return { clampedBuys = 0, purgedDupBuys = 0, fixedHistoryPoints = 0 }
+    end
+    local market = marketOverride or self:GetActiveMarket()
+    if type(market) ~= "table" then
+        return { clampedBuys = 0, purgedDupBuys = 0, fixedHistoryPoints = 0 }
+    end
+
+    local ledger = (type(market.ledger) == "table") and market.ledger or {}
+    local investments = (type(market.investments) == "table") and market.investments or {}
+    local cutRate = (NS.Analytics and NS.Analytics.GetAHCutRate()) or 0.05
+
+    local clampedBuys = 0
+    local purgedDupBuys = 0
+    local fixedHistoryPoints = 0
+    local phantomSpikes = {} -- { { char, ts, excessCopper } }
+
+    -- Helper matching IsNonStackableItem (works even before item cache warms up)
+    local function CheckNonStackable(itemID, itemName)
+        if itemID and itemID > 0 then
+            if C_Item and C_Item.GetItemMaxStackSizeByID then
+                local ms = tonumber(C_Item.GetItemMaxStackSizeByID(itemID))
+                if ms and ms > 1 then return false end
+                if ms and ms == 1 then return true end
+            end
+            if NS.Compat and NS.Compat.GetItemInfo then
+                local _, _, _, _, _, _, _, stackCount = NS.Compat.GetItemInfo(itemID)
+                local ms = tonumber(stackCount)
+                if ms and ms > 1 then return false end
+                if ms and ms == 1 then return true end
+            end
+        end
+        if type(itemName) == "string" and itemName ~= "" then
+            local lo = itemName:lower()
+            if lo:find("reagent bag", 1, true) or lo:find("backpack", 1, true)
+                or lo:find("satchel", 1, true) or lo:find("quiver", 1, true)
+                or lo:find("ammo pouch", 1, true) or lo:find("herb bag", 1, true)
+                or lo:find("soul pouch", 1, true) or lo:find("mining bag", 1, true)
+                or lo:find("enchanting bag", 1, true)
+            then
+                return true
+            end
+        end
+        return false
+    end
+
+    local function TrimActiveInvestmentQty(itemID, charName, removeQty, removeCost)
+        local inv = investments[itemID]
+        if type(inv) ~= "table" or (inv.qty or 0) <= 0 or removeQty <= 0 then return end
+        local chLower = tostring(charName or ""):lower()
+        if type(inv.byChar) == "table" then
+            for cKey, cb in pairs(inv.byChar) do
+                if cKey:lower() == chLower and type(cb) == "table" and (cb.qty or 0) > 0 then
+                    local take = math.min(cb.qty, removeQty)
+                    cb.qty = cb.qty - take
+                    if removeCost and removeCost > 0 then
+                        cb.totalCost = math.max(0, (cb.totalCost or 0) - removeCost)
+                    end
+                    cb.avgCost = (cb.qty > 0) and math.floor((cb.totalCost / cb.qty) + 0.5) or (cb.avgCost or 0)
+                    break
+                end
+            end
+            local newQ, newC = 0, 0
+            for _, cb in pairs(inv.byChar) do
+                if type(cb) == "table" and (cb.qty or 0) > 0 then
+                    newQ = newQ + cb.qty
+                    newC = newC + (cb.totalCost or 0)
+                end
+            end
+            inv.qty = newQ
+            inv.totalCost = math.floor(newC + 0.5)
+            if newQ > 0 then
+                inv.avgCost = math.floor((inv.totalCost / newQ) + 0.5)
+            end
+            RebuildInvHolderString(inv)
+        else
+            inv.qty = math.max(0, (inv.qty or 0) - removeQty)
+            if removeCost and removeCost > 0 then
+                inv.totalCost = math.max(0, (inv.totalCost or 0) - removeCost)
+            end
+            if inv.qty > 0 then
+                inv.avgCost = math.floor((inv.totalCost / inv.qty) + 0.5)
+            end
+        end
+    end
+
+    -- Pass 1 & 2: Clamp bad non-stackable AH BUY qty > 1 and purge duplicate Open-All BUY|MAIL rows
+    local recentAHBuys = {}
+    local keptLedger = {}
+    for i = 1, #ledger do
+        local e = ledger[i]
+        local drop = false
+        if type(e) == "table" and e.type == "BUY" and e.itemID then
+            local idNum = tonumber(e.itemID)
+            local qtyNum = math.floor((tonumber(e.qty) or 0) + 0.5)
+            local totNum = math.floor((tonumber(e.netTotal or e.gross) or 0) + 0.5)
+            local chKey = tostring(e.character or ""):lower()
+
+            if e.source == "AH" then
+                if qtyNum > 1 and CheckNonStackable(idNum, e.name) then
+                    local phantomQty = qtyNum - 1
+                    e.qty = 1
+                    if totNum > 0 then
+                        e.unitPrice = totNum
+                        e.costBasis = totNum
+                    end
+                    clampedBuys = clampedBuys + 1
+                    TrimActiveInvestmentQty(idNum, e.character, phantomQty, 0)
+
+                    -- Compute exact phantom Net Worth excess for chart history cleanup
+                    local hist = market.history and market.history[idNum] or nil
+                    local latest = hist and NS.Analytics and NS.Analytics.GetLatestPoint(hist) or nil
+                    local unitVal = (latest and latest.min and latest.min > 0)
+                        and math.floor((latest.min * (1 - cutRate)) + 0.5)
+                        or totNum
+                    if unitVal > 0 then
+                        table.insert(phantomSpikes, {
+                            char = chKey,
+                            ts   = tonumber(e.ts) or 0,
+                            excess = phantomQty * unitVal,
+                        })
+                    end
+                end
+                table.insert(recentAHBuys, {
+                    itemID = idNum,
+                    qty    = math.floor((tonumber(e.qty) or 1) + 0.5),
+                    total  = totNum,
+                    char   = chKey,
+                    ts     = tonumber(e.ts) or 0,
+                    used   = false,
+                })
+            elseif e.source == "MAIL" then
+                for j = #recentAHBuys, 1, -1 do
+                    local a = recentAHBuys[j]
+                    if not a.used and a.itemID == idNum and a.char == chKey
+                        and a.qty == qtyNum
+                        and math.abs(a.total - totNum) <= math.max(5, qtyNum)
+                        and math.abs((tonumber(e.ts) or 0) - a.ts) <= 900
+                    then
+                        a.used = true
+                        drop = true
+                        purgedDupBuys = purgedDupBuys + 1
+                        TrimActiveInvestmentQty(idNum, e.character, qtyNum, totNum)
+                        break
+                    end
+                end
+            end
+        end
+        if not drop then
+            table.insert(keptLedger, e)
+        end
+    end
+    market.ledger = keptLedger
+
+    -- Pass 3: Clean stale/corrupted pendingMailMatches for non-stackable items
+    if type(market.pendingMailMatches) == "table" then
+        for i = #market.pendingMailMatches, 1, -1 do
+            local pm = market.pendingMailMatches[i]
+            if type(pm) == "table" and (tonumber(pm.qty) or 0) > 1 and CheckNonStackable(tonumber(pm.itemID), nil) then
+                table.remove(market.pendingMailMatches, i)
+            end
+        end
+    end
+
+    -- Pass 4: Clean phantom chart spikes in charGold.history and refresh current invValue
+    if #phantomSpikes > 0 and type(market.charGold) == "table" then
+        for ch, rec in pairs(market.charGold) do
+            if type(rec) == "table" and type(rec.history) == "table" then
+                local chLower = ch:lower()
+                for si = 1, #phantomSpikes do
+                    local sp = phantomSpikes[si]
+                    if sp.char == chLower and sp.excess > 0 then
+                        for hi = 1, #rec.history do
+                            local pt = rec.history[hi]
+                            if type(pt) == "table" and (tonumber(pt[1]) or 0) >= sp.ts and (tonumber(pt[3]) or 0) >= sp.excess then
+                                pt[3] = math.max(0, math.floor((tonumber(pt[3]) or 0) - sp.excess))
+                                fixedHistoryPoints = fixedHistoryPoints + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    self:RefreshAllCharGoldInvValues(market)
+    if (clampedBuys > 0 or purgedDupBuys > 0 or fixedHistoryPoints > 0) and not marketOverride then
+        NS:FireCallback("DATA_UPDATED", nil, "GOLD_UPDATED")
+    end
+
+    return {
+        clampedBuys = clampedBuys,
+        purgedDupBuys = purgedDupBuys,
+        fixedHistoryPoints = fixedHistoryPoints,
+    }
 end
 
 function DB:GetActiveMarket()
