@@ -994,7 +994,7 @@ function Ledger:Init()
             }
             if C_Timer and C_Timer.After then
                 local stampedTs = now
-                C_Timer.After(3.0, function()
+                C_Timer.After(5.5, function()
                     if craftAnnouncePending and craftAnnouncePending.ts == stampedTs then
                         local r = craftAnnouncePending.rec
                         craftAnnouncePending = nil

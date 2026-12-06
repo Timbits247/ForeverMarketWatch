@@ -6,7 +6,7 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "2.8.0"
+NS.VERSION = "2.8.1"
 NS.SCHEMA_VERSION = 8
 NS.MAX_COPPER = 99999999999 -- ~10M gold hard safety ceiling (prevents Inf/NaN corruption)
 NS.MAX_QTY    = 1000000
@@ -342,6 +342,8 @@ function NS.ParseMoney(text)
     if #text > 64 then return nil end
     local s = text:lower():match("^%s*(.-)%s*$")
     if s == "" then return nil end
+    -- Reject negative signs, scientific notation (e.g. 1e309g), or non-money characters
+    if s:find("[^%d%.%sgsc]") then return nil end
 
     local plain = tonumber(s)
     if plain then
