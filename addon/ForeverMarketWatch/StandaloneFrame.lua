@@ -20,26 +20,41 @@ local VALID_ANCHOR_POINTS = {
     BOTTOMLEFT = true, BOTTOM = true, BOTTOMRIGHT = true,
 }
 
+local MIN_WINDOW_SCALE = 0.70
+local MAX_WINDOW_SCALE = 1.60
+local STEP_WINDOW_SCALE = 0.10
+
+local function SanitizeWindowScale(val)
+    local sc = tonumber(val)
+    if not NS.IsFiniteNumber(sc) or sc <= 0 then
+        return 1.0
+    end
+    sc = math.max(MIN_WINDOW_SCALE, math.min(MAX_WINDOW_SCALE, sc))
+    return math.floor((sc * 100) + 0.5) / 100
+end
+
 local function SanitizeWindowConfig(cfg)
     cfg = type(cfg) == "table" and cfg or {}
     local pt = (type(cfg.point) == "string" and VALID_ANCHOR_POINTS[cfg.point]) and cfg.point or "CENTER"
     local x = NS.IsFiniteNumber(cfg.x) and math.max(-4000, math.min(4000, cfg.x)) or 0
     local y = NS.IsFiniteNumber(cfg.y) and math.max(-4000, math.min(4000, cfg.y)) or 0
-    local w = NS.IsFiniteNumber(cfg.width) and math.max(820, math.min(1320, cfg.width)) or 920
-    local h = NS.IsFiniteNumber(cfg.height) and math.max(480, math.min(840, cfg.height)) or 580
-    return pt, x, y, w, h
+    local w = NS.IsFiniteNumber(cfg.width) and math.max(820, math.min(1800, cfg.width)) or 920
+    local h = NS.IsFiniteNumber(cfg.height) and math.max(480, math.min(1100, cfg.height)) or 580
+    local sc = SanitizeWindowScale(cfg.scale)
+    return pt, x, y, w, h, sc
 end
 
 local function SaveWindowGeometry()
     if not windowFrame then return end
     local s = NS.DB:GetSettings()
     local point, _, _, x, y = windowFrame:GetPoint(1)
-    local pt, sx, sy, sw, sh = SanitizeWindowConfig({
+    local pt, sx, sy, sw, sh, ssc = SanitizeWindowConfig({
         point  = point,
         x      = x,
         y      = y,
         width  = windowFrame:GetWidth(),
         height = windowFrame:GetHeight(),
+        scale  = windowFrame:GetScale(),
     })
     s.window = {
         point  = pt,
@@ -47,6 +62,7 @@ local function SaveWindowGeometry()
         y      = math.floor(sy + 0.5),
         width  = math.floor(sw + 0.5),
         height = math.floor(sh + 0.5),
+        scale  = ssc,
     }
 end
 
@@ -63,14 +79,15 @@ function Standalone:GetOrCreateWindow()
     f:EnableMouse(true)
 
     if f.SetResizeBounds then
-        f:SetResizeBounds(820, 480, 1320, 840)
+        f:SetResizeBounds(820, 480, 1800, 1100)
     elseif f.SetMinResize then
         f:SetMinResize(820, 480)
-        f:SetMaxResize(1320, 840)
+        f:SetMaxResize(1800, 1100)
     end
 
-    local pt, x, y, w, h = SanitizeWindowConfig(NS.DB:GetSettings().window)
+    local pt, x, y, w, h, sc = SanitizeWindowConfig(NS.DB:GetSettings().window)
     f:SetSize(w, h)
+    f:SetScale(sc)
     f:ClearAllPoints()
     f:SetPoint(pt, UIParent, pt, x, y)
 
@@ -114,6 +131,41 @@ function Standalone:GetOrCreateWindow()
     local closeBtn = CreateFrame("Button", nil, f, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", f, "TOPRIGHT", -5, -5)
     closeBtn:SetScript("OnClick", function() f:Hide() end)
+
+    -- Window UI Zoom Controls (- / 100% / +) in title bar for crisp full-screen readability
+    local zoomInBtn = NS.CreateButton(titleBar, "+", 22, 20, false)
+    zoomInBtn:SetPoint("RIGHT", titleBar, "RIGHT", -28, 0)
+
+    local zoomResetBtn = NS.CreateButton(titleBar, string.format("%d%%", math.floor(sc * 100 + 0.5)), 44, 20, false)
+    zoomResetBtn:SetPoint("RIGHT", zoomInBtn, "LEFT", -2, 0)
+
+    local zoomOutBtn = NS.CreateButton(titleBar, "-", 22, 20, false)
+    zoomOutBtn:SetPoint("RIGHT", zoomResetBtn, "LEFT", -2, 0)
+
+    local function ApplyWindowScale(newScale)
+        local target = SanitizeWindowScale(newScale)
+        local prevScale = f:GetScale() or 1
+        local cx, cy = f:GetCenter()
+        f:SetScale(target)
+        if cx and cy and prevScale > 0 then
+            local ratio = prevScale / target
+            f:ClearAllPoints()
+            f:SetPoint("CENTER", UIParent, "BOTTOMLEFT", cx * ratio, cy * ratio)
+        end
+        zoomResetBtn:SetTextLabel(string.format("%d%%", math.floor(target * 100 + 0.5)))
+        SaveWindowGeometry()
+    end
+    f.ApplyWindowScale = ApplyWindowScale
+
+    zoomInBtn:SetScript("OnClick", function()
+        ApplyWindowScale((f:GetScale() or 1) + STEP_WINDOW_SCALE)
+    end)
+    zoomOutBtn:SetScript("OnClick", function()
+        ApplyWindowScale((f:GetScale() or 1) - STEP_WINDOW_SCALE)
+    end)
+    zoomResetBtn:SetScript("OnClick", function()
+        ApplyWindowScale(1.0)
+    end)
 
     -- Resize Grip (bottom-right)
     local grip = CreateFrame("Button", nil, f)
@@ -295,6 +347,18 @@ local function HandleSlashCommand(msg)
         if NS.ToggleDemoMode then
             NS.ToggleDemoMode()
             Standalone:Show()
+        end
+    elseif cmd == "zoom" or cmd == "scale" then
+        local num = tonumber(rest)
+        if not num then
+            NS.Print("Usage: /fmw zoom <70-160> (e.g. /fmw zoom 125) or click - / 100% / + in the title bar.")
+            return
+        end
+        local scVal = (num > 3) and (num / 100) or num
+        local f = Standalone:GetOrCreateWindow()
+        if f and f.ApplyWindowScale then
+            f.ApplyWindowScale(scVal)
+            NS.Print(string.format("Window zoom set to %d%%.", math.floor((f:GetScale() or 1) * 100 + 0.5)))
         end
     elseif cmd == "syncstock" or cmd == "syncbags" then
         local res = NS.DB:SyncStockWithBagsAndAH()
