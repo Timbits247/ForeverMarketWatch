@@ -97,10 +97,11 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
 
     local filterBtns = {}
     local filterDefs = {
-        { id = "IN_STOCK", label = "In Stock", w = 64 },
-        { id = "SOLD_OUT", label = "Sold Out", w = 64 },
-        { id = "ALL",      label = "All",      w = 36 },
-        { id = "AUCTIONS", label = "Auctions", w = 82 },
+        { id = "IN_STOCK", label = "In Stock", w = 56 },
+        { id = "SOLD_OUT", label = "Sold Out", w = 56 },
+        { id = "ALL",      label = "All",      w = 30 },
+        { id = "AUCTIONS", label = "Auctions", w = 74 },
+        { id = "AUDIT",    label = "Audit",    w = 68 },
     }
     local prevBtn = nil
     for i = 1, #filterDefs do
@@ -119,7 +120,7 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
         prevBtn = b
     end
 
-    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 108, 22, "Filter item...")
+    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 96, 22, "Filter item...")
     searchBox:SetPoint("LEFT", prevBtn, "RIGHT", 6, 0)
     searchEB:HookScript("OnTextChanged", function(self)
         searchText = (self:GetText() or ""):lower():match("^%s*(.-)%s*$")
@@ -127,20 +128,20 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
     end)
     searchEB:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 
-    local altsBtn = NS.CreateButton(ctrlBar, "Alts", 34, 22, false)
+    local altsBtn = NS.CreateButton(ctrlBar, "Alts", 32, 22, false)
     altsBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
     altsBtn:SetScript("OnClick", function(self)
         if onOpenCharGroups then onOpenCharGroups(self) end
     end)
 
-    local charDrop = NS.CreateDropdown(ctrlBar, 114, 22, function(val)
+    local charDrop = NS.CreateDropdown(ctrlBar, 108, 22, function(val)
         if NS.UI and NS.UI.SetCharFilter then
             NS.UI.SetCharFilter(val)
         end
     end)
     charDrop:SetPoint("RIGHT", altsBtn, "LEFT", -3, 0)
 
-    local checkUndercutBtn = NS.CreateButton(ctrlBar, "Undercuts", 76, 22, true)
+    local checkUndercutBtn = NS.CreateButton(ctrlBar, "Undercuts", 72, 22, true)
     checkUndercutBtn:SetPoint("RIGHT", charDrop, "LEFT", -4, 0)
     checkUndercutBtn:SetScript("OnClick", function()
         stockFilter = "AUCTIONS"
@@ -150,19 +151,19 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
         frame:Refresh()
     end)
 
-    local syncBagsBtn = NS.CreateButton(ctrlBar, "Sync Bags", 72, 22, false)
+    local syncBagsBtn = NS.CreateButton(ctrlBar, "Sync Stock", 74, 22, false)
     syncBagsBtn:SetPoint("RIGHT", checkUndercutBtn, "LEFT", -4, 0)
     syncBagsBtn:SetScript("OnClick", function()
         local res = NS.DB:SyncStockWithBagsAndAH()
         if res and (res.trimmedItems or 0) > 0 then
             NS.Print(string.format(
-                "Synced stock with Bags & AH: trimmed %d phantom/used unit(s) across %d item(s) (%s removed from Net Worth).",
+                "Synced stock with Bags, Bank, AH & Mail: trimmed %d missing unit(s) across %d item(s) (%s removed from Net Worth).",
                 res.trimmedUnits or 0,
                 res.trimmedItems or 0,
                 NS.FormatMoney(res.trimmedValue or 0, true)
             ))
         else
-            NS.Print("Stock is already in sync with your current character's Bags & Active AH.")
+            NS.Print("Stock is already in sync with your current character's Bags, Bank, Active AH & Mailbox.")
         end
         frame:Refresh()
     end)
@@ -205,11 +206,11 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
     end
 
     local hdrBtns = {
-        MakeSortHeader("Item / Alt",     "name",  "LEFT",  "LEFT",  "LEFT",   8,    160),
-        MakeSortHeader("Qty",            "qty",   "RIGHT", "RIGHT", "RIGHT", -468,   46),
-        MakeSortHeader("Avg Buy",        "cost",  "RIGHT", "RIGHT", "RIGHT", -374,   88),
-        MakeSortHeader("Break-Even",     "be",    "RIGHT", "RIGHT", "RIGHT", -280,   88),
-        MakeSortHeader("AH Price",       "mkt",   "RIGHT", "RIGHT", "RIGHT", -186,   88),
+        MakeSortHeader("Item / Where",   "name",  "LEFT",  "LEFT",  "LEFT",   8,    180),
+        MakeSortHeader("Qty / Real",     "qty",   "RIGHT", "RIGHT", "RIGHT", -464,   64),
+        MakeSortHeader("Avg Buy",        "cost",  "RIGHT", "RIGHT", "RIGHT", -374,   86),
+        MakeSortHeader("Break-Even",     "be",    "RIGHT", "RIGHT", "RIGHT", -280,   86),
+        MakeSortHeader("AH Price",       "mkt",   "RIGHT", "RIGHT", "RIGHT", -186,   86),
         MakeSortHeader("Unrealized P&L", "pnl",   "RIGHT", "RIGHT", "RIGHT", -82,    98),
     }
 
@@ -266,27 +267,27 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
 
         local nameTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         nameTxt:SetPoint("TOPLEFT", iconBg, "TOPRIGHT", 6, -1)
-        nameTxt:SetPoint("RIGHT", r, "RIGHT", -520, 0)
+        nameTxt:SetPoint("RIGHT", r, "RIGHT", -532, 0)
         nameTxt:SetJustifyH("LEFT")
         nameTxt:SetWordWrap(false)
         r.nameTxt = nameTxt
 
         local subTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         subTxt:SetPoint("BOTTOMLEFT", iconBg, "BOTTOMRIGHT", 6, 1)
-        subTxt:SetPoint("RIGHT", r, "RIGHT", -520, 0)
+        subTxt:SetPoint("RIGHT", r, "RIGHT", -532, 0)
         subTxt:SetJustifyH("LEFT")
         subTxt:SetWordWrap(false)
         r.subTxt = subTxt
 
         local qtyTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        qtyTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -468, -5)
-        qtyTxt:SetWidth(48)
+        qtyTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -464, -5)
+        qtyTxt:SetWidth(64)
         qtyTxt:SetJustifyH("RIGHT")
         r.qtyTxt = qtyTxt
 
         local bagTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        bagTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -468, 5)
-        bagTxt:SetWidth(58)
+        bagTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -464, 5)
+        bagTxt:SetWidth(68)
         bagTxt:SetJustifyH("RIGHT")
         r.bagTxt = bagTxt
 
@@ -375,6 +376,20 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
 
         -- 3. Active Auctions & Undercut Check View
         if stockFilter == "AUCTIONS" then
+            local aMis = 0
+            for itemID in pairs(NS.DB:GetAllInvestments()) do
+                local inv = NS.DB:GetInvestmentView(itemID, charFilter)
+                if type(inv) == "table" and (inv.qty or 0) > 0 then
+                    local phys = NS.DB:GetPhysicalItemBreakdown(itemID, charFilter)
+                    if not (phys and phys.hasUnseenAlt) and inv.qty ~= ((phys and phys.total) or 0) then
+                        aMis = aMis + 1
+                    end
+                end
+            end
+            if filterBtns.AUDIT then
+                filterBtns.AUDIT:SetTextLabel(aMis > 0 and string.format("Audit |cFFFFA030(%d!)|r", aMis) or "Audit")
+            end
+
             hdrBtns[3].txt:SetText("Your Price")
             hdrBtns[4].txt:SetText("Break-Even")
             hdrBtns[5].txt:SetText("AH Min")
@@ -481,20 +496,54 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
             end
         end
 
-        -- 4. Build item rows
+        -- 4. Build item rows + live Audit mismatch counter
         local investments = NS.DB:GetAllInvestments()
         local cutRate = (NS.Analytics and NS.Analytics.GetAHCutRate()) or 0.05
         local list = {}
+        local auditMismatchCount = 0
+
+        local function FormatLocationPills(phys)
+            if not phys then return nil end
+            local parts = {}
+            if (phys.bag or 0) > 0 then
+                table.insert(parts, "|cFFE0D8C8Bag " .. tostring(phys.bag) .. "|r")
+            end
+            if (phys.bank or 0) > 0 then
+                table.insert(parts, "|cFF6CC4FFBank " .. tostring(phys.bank) .. "|r")
+            end
+            if (phys.ah or 0) > 0 then
+                table.insert(parts, "|cFFFFD100AH " .. tostring(phys.ah) .. "|r")
+            end
+            if (phys.mail or 0) > 0 then
+                table.insert(parts, "|cFFC69BFFMail " .. tostring(phys.mail) .. "|r")
+            end
+            if #parts > 0 then
+                return table.concat(parts, " · ")
+            end
+            if phys.hasUnseenAlt then
+                return "|cFF998C78Log alt to scan bags/bank|r"
+            end
+            return "|cFFF55954None in Bag/Bank/AH/Mail|r"
+        end
 
         for itemID in pairs(investments) do
             local inv = NS.DB:GetInvestmentView(itemID, charFilter)
             if type(inv) == "table" then
                 local qty = inv.qty or 0
+                local phys = NS.DB:GetPhysicalItemBreakdown(itemID, charFilter)
+                local physTotal = (phys and phys.total) or 0
+                local hasMismatch = (qty > 0) and (not (phys and phys.hasUnseenAlt)) and (qty ~= physTotal)
+                if hasMismatch then
+                    auditMismatchCount = auditMismatchCount + 1
+                end
+
                 local include = true
                 if stockFilter == "IN_STOCK" then
                     include = (qty > 0)
                 elseif stockFilter == "SOLD_OUT" then
                     include = (qty <= 0)
+                elseif stockFilter == "AUDIT" then
+                    include = hasMismatch
                 end
 
                 local name, icon, quality, hist = ResolveInventoryDisplay(itemID, inv)
@@ -515,7 +564,6 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
                     local netValue = (qty > 0 and mktPrice) and math.floor((qty * mktPrice) * (1 - cutRate) + 0.5) or totalCost
                     local unrealPnL = (qty > 0 and mktPrice) and (netValue - totalCost) or nil
                     local unrealPct = (unrealPnL and totalCost > 0) and ((unrealPnL / totalCost) * 100) or nil
-                    local bagCount = NS.DB:CountItemOnCurrentCharacter(itemID)
 
                     table.insert(list, {
                         itemID         = itemID,
@@ -524,7 +572,10 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
                         icon           = icon,
                         quality        = quality,
                         qty            = qty,
-                        bagCount       = bagCount,
+                        phys           = phys,
+                        physTotal      = physTotal,
+                        hasMismatch    = hasMismatch,
+                        locText        = FormatLocationPills(phys),
                         avgCost        = avgCost,
                         breakEven      = breakEven,
                         totalCost      = totalCost,
@@ -538,6 +589,15 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
             end
         end
 
+        if filterBtns.AUDIT then
+            if auditMismatchCount > 0 then
+                filterBtns.AUDIT:SetTextLabel(string.format("Audit |cFFFFA030(%d!)|r", auditMismatchCount))
+            else
+                filterBtns.AUDIT:SetTextLabel("Audit")
+            end
+        end
+
+        -- Keep Audit badge accurate even when viewing Auctions tab (computed on Stock views)
         table.sort(list, function(a, b)
             local av, bv
             if sortCol == "name" then
@@ -565,6 +625,8 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
         if #list == 0 then
             if stockFilter == "SOLD_OUT" then
                 emptyTxt:SetText("No sold-out positions yet.\n\nWhen your AH sales arrive in the mailbox and you collect them,\ncompleted flips will appear here with total booked profit.")
+            elseif stockFilter == "AUDIT" then
+                emptyTxt:SetText("|cFF38D972All tracked inventory matches your Bags, Bank, AH & Mailbox!|r\n\nNo missing or mismatched quantities found for this character filter.")
             else
                 emptyTxt:SetText("Your AH Inventory is currently empty.\n\nBuy any item on the Auction House (Blizzard UI or Auctionator)\nand it will auto-populate here with exact cost basis & live P&L!")
             end
@@ -591,13 +653,44 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
 
             local holder = (d.inv and d.inv.holder and d.inv.holder ~= "") and d.inv.holder or "Alt"
             local subParts = { holder }
-            if d.realizedProfit ~= 0 then
+            if d.qty > 0 then
+                if d.locText and d.locText ~= "" then
+                    table.insert(subParts, d.locText)
+                end
+                if d.hasMismatch then
+                    local diff = d.physTotal - d.qty
+                    if diff < 0 then
+                        table.insert(subParts, "|cFFFFA030" .. tostring(diff) .. " diff|r")
+                    else
+                        table.insert(subParts, "|cFF7CE8FF+" .. tostring(diff) .. " extra|r")
+                    end
+                end
+            elseif d.realizedProfit ~= 0 then
                 table.insert(subParts, "Booked " .. NS.FormatSignedMoney(d.realizedProfit, true))
             end
             row.subTxt:SetText(table.concat(subParts, "  ·  "))
 
-            row.qtyTxt:SetText(d.qty > 0 and ("|cFFFFD100" .. tostring(d.qty) .. "|r") or "|cFF8A7E6B0|r")
-            row.bagTxt:SetText(d.bagCount > 0 and ("Bags " .. tostring(d.bagCount)) or "")
+            if d.qty > 0 then
+                if d.phys and d.phys.hasUnseenAlt then
+                    row.qtyTxt:SetText("|cFFFFD100" .. tostring(d.qty) .. "|r")
+                    row.bagTxt:SetText("|cFF8A7E6Balt ?|r")
+                elseif d.qty == d.physTotal then
+                    row.qtyTxt:SetText("|cFFFFD100" .. tostring(d.qty) .. "|r")
+                    row.bagTxt:SetText("|cFF38D972= " .. tostring(d.physTotal) .. " real|r")
+                elseif d.physTotal == 0 then
+                    row.qtyTxt:SetText("|cFFF55954" .. tostring(d.qty) .. "|r")
+                    row.bagTxt:SetText("|cFFF559540 real|r")
+                elseif d.physTotal < d.qty then
+                    row.qtyTxt:SetText("|cFFFFA030" .. tostring(d.qty) .. "|r")
+                    row.bagTxt:SetText("|cFFFFA030" .. tostring(d.physTotal) .. " real|r")
+                else
+                    row.qtyTxt:SetText("|cFFFFD100" .. tostring(d.qty) .. "|r")
+                    row.bagTxt:SetText("|cFF7CE8FF" .. tostring(d.physTotal) .. " real|r")
+                end
+            else
+                row.qtyTxt:SetText("|cFF8A7E6B0|r")
+                row.bagTxt:SetText(d.physTotal > 0 and ("|cFF8A7E6B" .. tostring(d.physTotal) .. " real|r") or "")
+            end
 
             row.costTxt:SetText(d.avgCost > 0 and NS.FormatMoney(d.avgCost, true) or "--")
             row.beTxt:SetText(d.breakEven > 0 and ("|cFFFFCC33" .. NS.FormatMoney(d.breakEven, true) .. "|r") or "--")
@@ -627,7 +720,22 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
                 NS.DB:ClearInvestment(d.itemID)
             end)
 
-            if d.qty > 0 then
+            if stockFilter == "AUDIT" and d.qty > 0 and d.phys and d.phys.canSyncCurrent and d.qty > d.physTotal then
+                row.actBtn:SetTextLabel("|cFFFFA030Fix|r")
+                row.actBtn:SetScript("OnClick", function()
+                    local res = NS.DB:SyncStockWithBagsAndAH(nil, nil, nil, d.itemID)
+                    if res and (res.trimmedUnits or 0) > 0 then
+                        NS.Print(string.format(
+                            "Audited %s: synced tracked qty down by %d unit(s) to match real Bag/Bank/AH/Mail stock (%d).",
+                            d.name or ("Item #" .. tostring(d.itemID)),
+                            res.trimmedUnits or 0,
+                            d.physTotal or 0
+                        ))
+                    end
+                    frame:Refresh()
+                end)
+                row.actBtn:Show()
+            elseif d.qty > 0 then
                 row.actBtn:SetTextLabel("|cFF38D972Post|r")
                 row.actBtn:SetScript("OnClick", function()
                     if NS.Scanner and NS.Scanner.JumpToSellItemInAH then

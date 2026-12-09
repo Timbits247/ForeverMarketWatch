@@ -795,6 +795,94 @@ function NS.RunSelfTests()
     local farmAfterOvr = NS.DB:GetItemProfitSummaries({ categoryFilter = "FARMED", marketOverride = mockCatMkt })
     AssertEq("Right-click override moved Peacebloom out of FARMED", #farmAfterOvr, 0)
 
+    -- 27. v2.8.3 Inventory Audit: Bag/Bank/AH/Mail Breakdown, Safe Sync & ByChar Drift Repair
+    local mockAuditMkt = {
+        investments = {
+            [249391] = {
+                name = "Pyrite",
+                qty = 149, -- drifted legacy total vs 100 + 38 = 138
+                avgCost = 483,
+                totalCost = 71967,
+                realizedProfit = 69166,
+                holder = "Investor",
+                byChar = {
+                    Investor = { qty = 100, avgCost = 493, totalCost = 49300, realizedProfit = 69166 },
+                    Timbits  = { qty = 38,  avgCost = 428, totalCost = 16266, realizedProfit = 0 },
+                },
+                byCategory = {
+                    FLIP    = { qty = 149, totalCost = 71967, avgCost = 483 },
+                    SHUFFLE = { qty = 0, totalCost = 0, avgCost = 0 },
+                },
+            },
+            [249399] = {
+                name = "Frilled Lichen",
+                qty = 29,
+                avgCost = 967,
+                totalCost = 28043,
+                realizedProfit = 22372,
+                holder = "Investor", -- stale holder (Timbits owns all 29!)
+                byChar = {
+                    Investor = { qty = 0,  avgCost = 4847, totalCost = 0,     realizedProfit = 19008 },
+                    Timbits  = { qty = 29, avgCost = 967,  totalCost = 28043, realizedProfit = 3364 },
+                },
+            },
+        },
+        charInventory = {
+            Investor = {
+                bag = {},
+                bank = { [249391] = 11 },
+                mail = { [249391] = 4 },
+                updatedAt = baseNow,
+                mailUpdatedAt = baseNow,
+            },
+            Timbits = {
+                bag = { [249391] = 8, [249399] = 29 },
+                bank = { [249391] = 30 },
+                mail = {},
+                updatedAt = baseNow,
+                mailUpdatedAt = baseNow,
+            },
+        },
+        ownedAuctions = {
+            Investor = {
+                updatedAt = baseNow,
+                list = { { itemID = 249391, qty = 5, unitPrice = 1100 } },
+            },
+        },
+        history = {},
+        charGold = {},
+        charGroups = {},
+    }
+
+    local driftFixed = NS.DB:ReconcileInvestmentByCharDrift(mockAuditMkt)
+    AssertEq("ByChar drift repair fixed 2 items (Pyrite qty + Frilled Lichen holder)", driftFixed, 2)
+    AssertEq("Pyrite aggregate qty reconciled 149 -> 138", mockAuditMkt.investments[249391].qty, 138)
+    AssertEq("Frilled Lichen stale holder repaired to Timbits", mockAuditMkt.investments[249399].holder, "Timbits")
+
+    local physInv = NS.DB:GetPhysicalItemBreakdown(249391, "Investor", mockAuditMkt)
+    AssertEq("Investor Pyrite Bag = 0", physInv.bag, 0)
+    AssertEq("Investor Pyrite Bank = 11", physInv.bank, 11)
+    AssertEq("Investor Pyrite AH = 5", physInv.ah, 5)
+    AssertEq("Investor Pyrite Mail = 4", physInv.mail, 4)
+    AssertEq("Investor Pyrite Total = 20", physInv.total, 20)
+
+    local physAll = NS.DB:GetPhysicalItemBreakdown(249391, "ALL", mockAuditMkt)
+    AssertEq("All-char Pyrite Bag = 8", physAll.bag, 8)
+    AssertEq("All-char Pyrite Bank = 41", physAll.bank, 41)
+    AssertEq("All-char Pyrite Total = 58", physAll.total, 58)
+
+    -- Safe single-item Sync Stock preserves Bank (11) + AH (5) + Mail (4) = 20 on Investor (trims 80 missing)
+    local singleSync = NS.DB:SyncStockWithBagsAndAH("Investor", mockAuditMkt, nil, 249391)
+    AssertEq("Single-item Sync trimmed 1 item", singleSync.trimmedItems, 1)
+    AssertEq("Single-item Sync trimmed 80 missing Pyrite on Investor", singleSync.trimmedUnits, 80)
+    AssertEq("Investor Pyrite synced to 20 (Bank 11 + AH 5 + Mail 4 preserved!)", mockAuditMkt.investments[249391].byChar.Investor.qty, 20)
+    AssertEq("Timbits Pyrite untouched at 38 (aggregate = 58)", mockAuditMkt.investments[249391].qty, 58)
+
+    -- Mail snapshot helper updates charInventory.mail cleanly
+    NS.DB:UpdateMailInventorySnapshot({ [249391] = 12 }, "Investor", mockAuditMkt)
+    local physAfterMail = NS.DB:GetPhysicalItemBreakdown(249391, "Investor", mockAuditMkt)
+    AssertEq("Updated mailbox snapshot reflected (Mail = 12)", physAfterMail.mail, 12)
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then

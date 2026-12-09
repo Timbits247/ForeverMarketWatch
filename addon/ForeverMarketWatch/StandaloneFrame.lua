@@ -364,13 +364,13 @@ local function HandleSlashCommand(msg)
         local res = NS.DB:SyncStockWithBagsAndAH()
         if res and (res.trimmedItems or 0) > 0 then
             NS.Print(string.format(
-                "Synced stock with Bags & AH: trimmed %d phantom/used unit(s) across %d item(s) (%s removed from Net Worth).",
+                "Synced stock with Bags, Bank, AH & Mail: trimmed %d missing unit(s) across %d item(s) (%s removed from Net Worth).",
                 res.trimmedUnits or 0,
                 res.trimmedItems or 0,
                 NS.FormatMoney(res.trimmedValue or 0, true)
             ))
         else
-            NS.Print("Stock is already in sync with your current character's Bags & Active AH.")
+            NS.Print("Stock is already in sync with your current character's Bags, Bank, Active AH & Mailbox.")
         end
     elseif cmd == "repair" then
         local san = NS.DB:SanitizeAccountingAnomalies()

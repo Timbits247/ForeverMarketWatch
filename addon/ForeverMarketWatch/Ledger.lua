@@ -308,6 +308,7 @@ local function RefreshInboxSnapshot()
         return
     end
 
+    local mailItemCounts = {}
     local maxSlots = ATTACHMENTS_MAX_RECEIVE or 12
     local numItems = GetInboxNumItems() or 0
     for i = 1, numItems do
@@ -317,6 +318,31 @@ local function RefreshInboxSnapshot()
         local subjLower = safeSubject:lower()
         local sameRealm, senderClean = IsSameRealmCharacter(sender)
         local isCod = (tonumber(codAmount) or 0) > 0
+
+        -- Always tally all physical item attachments sitting in the mailbox (including alt-sent items & expired/won AH mail)
+        if ((hasItem and hasItem > 0) or (GetInboxItemLink and GetInboxItemLink(i, 1) ~= nil)) then
+            for slot = 1, maxSlots do
+                local sLink = (GetInboxItemLink and GetInboxItemLink(i, slot)) or nil
+                local sItemID = sLink and NS.Compat.ParseItemID(sLink) or nil
+                local slotCount = 0
+                if GetInboxItem then
+                    local a1, a2, a3, a4 = GetInboxItem(i, slot)
+                    if a1 then
+                        if type(a2) == "number" and type(a4) == "number" then
+                            if not sItemID then sItemID = a2 end
+                            slotCount = math.max(1, a4)
+                        else
+                            slotCount = math.max(1, tonumber(a3) or 1)
+                        end
+                    end
+                elseif sItemID then
+                    slotCount = 1
+                end
+                if sItemID and sItemID > 0 and slotCount > 0 then
+                    mailItemCounts[sItemID] = (mailItemCounts[sItemID] or 0) + slotCount
+                end
+            end
+        end
 
         local isExpiredAHMail = (invoiceType == nil) and (not isCod)
             and ((hasItem and hasItem > 0) or (GetInboxItemLink and GetInboxItemLink(i, 1) ~= nil))
@@ -388,6 +414,10 @@ local function RefreshInboxSnapshot()
                 collected   = false,
             }
         end
+    end
+
+    if NS.DB and NS.DB.UpdateMailInventorySnapshot then
+        NS.DB:UpdateMailInventorySnapshot(mailItemCounts)
     end
 end
 
@@ -1030,6 +1060,26 @@ function Ledger:Init()
     eventFrame:RegisterEvent("AUCTION_HOUSE_CLOSED")
     eventFrame:RegisterEvent("MERCHANT_SHOW")
     eventFrame:RegisterEvent("CHAT_MSG_LOOT")
+    eventFrame:RegisterEvent("BAG_UPDATE_DELAYED")
+    eventFrame:RegisterEvent("BANKFRAME_OPENED")
+    eventFrame:RegisterEvent("BANKFRAME_CLOSED")
+
+    local bagSnapshotPending = false
+    local function ScheduleBagBankSnapshot()
+        if bagSnapshotPending then return end
+        bagSnapshotPending = true
+        local function DoSnap()
+            bagSnapshotPending = false
+            if not isLoggingOut and NS.DB and NS.DB.SnapshotCurrentCharBagsAndBank then
+                NS.DB:SnapshotCurrentCharBagsAndBank()
+            end
+        end
+        if C_Timer and C_Timer.After then
+            C_Timer.After(0.4, DoSnap)
+        else
+            DoSnap()
+        end
+    end
 
     eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if event == "PLAYER_ENTERING_WORLD" then
@@ -1047,9 +1097,12 @@ function Ledger:Init()
                     end
                 end)
             end
+            ScheduleBagBankSnapshot()
         elseif event == "PLAYER_LOGOUT" then
             -- Never call GetMoney() during PLAYER_LOGOUT: WoW clears player state and returns 0!
             isLoggingOut = true
+        elseif event == "BAG_UPDATE_DELAYED" or event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
+            ScheduleBagBankSnapshot()
         elseif event == "COMMODITY_PRICE_UPDATED" then
             if pendingCommodity then
                 local up = tonumber(arg1)

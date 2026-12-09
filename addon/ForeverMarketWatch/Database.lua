@@ -173,6 +173,21 @@ function DB:Init()
         end
     end
 
+    -- One-time v9 investment byChar/holder reconciliation:
+    --   * Repairs legacy inv.qty / inv.totalCost drift vs sum(inv.byChar) (e.g. pre-byChar manual buys)
+    --   * Rebuilds stale inv.holder labels so filtered alt views always match aggregate totals
+    if prevSchema > 0 and prevSchema < 9 then
+        local totalFixed = 0
+        for _, m in pairs(ForeverMarketWatchDB.markets) do
+            if type(m) == "table" then
+                totalFixed = totalFixed + (self:ReconcileInvestmentByCharDrift(m) or 0)
+            end
+        end
+        if totalFixed > 0 then
+            NS.Print(string.format("Inventory audit repair: reconciled %d item(s) with per-character drift or stale holder labels.", totalFixed))
+        end
+    end
+
     -- Ensure current market exists, seed profession mats if not yet seeded,
     -- merge any synced Blizzard API feed data, and compact history.
     local market = self:GetActiveMarket()
@@ -379,6 +394,7 @@ function DB:GetMarket(marketKey)
             transfers          = {},
             postedDeposits     = {},
             ownedAuctions      = {},
+            charInventory      = {},
             pinned             = {},
             pinnedOrder        = {},
             vendorPrices       = {},
@@ -432,6 +448,9 @@ function DB:GetMarket(marketKey)
     end
     if type(market.ownedAuctions) ~= "table" then
         market.ownedAuctions = {}
+    end
+    if type(market.charInventory) ~= "table" then
+        market.charInventory = {}
     end
     if type(market.pinned) ~= "table" then
         market.pinned = {}
@@ -605,16 +624,226 @@ function DB:GetAllInvestments()
     return market.investments or {}
 end
 
--- Read-only helper showing how many of an item the current character is carrying
--- (never auto-added to Investments — strictly informational).
-function DB:CountItemOnCurrentCharacter(itemID)
-    if not itemID then return 0 end
+-- Read-only helpers returning exact Bag vs Bank counts on the currently logged-in character.
+-- Uses GetItemCount(itemID, false) for Bags-only and GetItemCount(itemID, true) for Bags+Bank
+-- (WoW returns accurate Bank counts even when the Bank window is closed).
+function DB:CountItemBagAndBankOnCurrentCharacter(itemID)
+    itemID = tonumber(itemID)
+    if not itemID or itemID <= 0 then return 0, 0 end
+    local bagQty, totalQty = 0, 0
     if C_Item and C_Item.GetItemCount then
-        return C_Item.GetItemCount(itemID, true) or 0
+        bagQty = tonumber(C_Item.GetItemCount(itemID, false)) or 0
+        totalQty = tonumber(C_Item.GetItemCount(itemID, true)) or bagQty
     elseif GetItemCount then
-        return GetItemCount(itemID, true) or 0
+        bagQty = tonumber(GetItemCount(itemID, false)) or 0
+        totalQty = tonumber(GetItemCount(itemID, true)) or bagQty
     end
-    return 0
+    bagQty = math.max(0, math.floor(bagQty + 0.5))
+    totalQty = math.max(bagQty, math.floor(totalQty + 0.5))
+    return bagQty, (totalQty - bagQty)
+end
+
+-- Backwards-compatible combined Bag + Bank count on the current character.
+function DB:CountItemOnCurrentCharacter(itemID)
+    local bagQty, bankQty = self:CountItemBagAndBankOnCurrentCharacter(itemID)
+    return bagQty + bankQty
+end
+
+local function FindCharKeyCaseInsensitive(tbl, charName)
+    if type(tbl) ~= "table" or type(charName) ~= "string" or charName == "" then return nil end
+    if tbl[charName] ~= nil then return charName end
+    local target = charName:lower()
+    for k in pairs(tbl) do
+        if type(k) == "string" and k:lower() == target then
+            return k
+        end
+    end
+    return nil
+end
+
+-- Snapshots exact Bag and Bank counts for all tracked investments on the currently logged-in
+-- character so alt-filtered views always show each character's real Bag/Bank split.
+function DB:SnapshotCurrentCharBagsAndBank(marketOverride)
+    if demoModeActive and not marketOverride then return 0 end
+    local market = marketOverride or self:GetActiveMarket()
+    local me = (UnitName and UnitName("player")) or ""
+    if me == "" then return 0 end
+
+    if type(market.charInventory) ~= "table" then
+        market.charInventory = {}
+    end
+    local existingKey = FindCharKeyCaseInsensitive(market.charInventory, me) or me
+    local existing = market.charInventory[existingKey]
+    local prevMail = (type(existing) == "table" and type(existing.mail) == "table") and existing.mail or {}
+    local prevMailTs = (type(existing) == "table" and tonumber(existing.mailUpdatedAt)) or 0
+
+    local bagMap = {}
+    local bankMap = {}
+    local count = 0
+    for itemID in pairs(market.investments or {}) do
+        local idNum = tonumber(itemID)
+        if idNum and idNum > 0 then
+            local bagQty, bankQty = self:CountItemBagAndBankOnCurrentCharacter(idNum)
+            if bagQty > 0 then bagMap[idNum] = bagQty end
+            if bankQty > 0 then bankMap[idNum] = bankQty end
+            if bagQty > 0 or bankQty > 0 then count = count + 1 end
+        end
+    end
+
+    market.charInventory[existingKey] = {
+        bag           = bagMap,
+        bank          = bankMap,
+        mail          = prevMail,
+        updatedAt     = (time and time()) or 0,
+        mailUpdatedAt = prevMailTs,
+    }
+    return count
+end
+
+-- Stores exact Mailbox attachment counts captured whenever the player opens their Mailbox.
+function DB:UpdateMailInventorySnapshot(mailCounts, character, marketOverride)
+    if demoModeActive and not marketOverride then return 0 end
+    local market = marketOverride or self:GetActiveMarket()
+    local ch = (type(character) == "string" and character ~= "") and character or (UnitName and UnitName("player")) or ""
+    if ch == "" then return 0 end
+
+    if type(market.charInventory) ~= "table" then
+        market.charInventory = {}
+    end
+    local key = FindCharKeyCaseInsensitive(market.charInventory, ch) or ch
+    local rec = market.charInventory[key]
+    if type(rec) ~= "table" then
+        rec = { bag = {}, bank = {}, mail = {}, updatedAt = 0, mailUpdatedAt = 0 }
+        market.charInventory[key] = rec
+    end
+
+    local cleanMail = {}
+    local items = 0
+    if type(mailCounts) == "table" then
+        for id, qty in pairs(mailCounts) do
+            local idNum = tonumber(id)
+            local qNum = math.max(0, math.floor((tonumber(qty) or 0) + 0.5))
+            if idNum and idNum > 0 and qNum > 0 then
+                cleanMail[idNum] = qNum
+                items = items + 1
+            end
+        end
+    end
+    rec.mail = cleanMail
+    rec.mailUpdatedAt = (time and time()) or 0
+    return items
+end
+
+-- Returns exact physical location breakdown (Bag, Bank, AH, Mail) for itemID scoped to charFilter.
+-- Uses live WoW API for the currently logged-in character and cached per-alt snapshots for other alts.
+function DB:GetPhysicalItemBreakdown(itemID, charFilter, marketOverride)
+    itemID = tonumber(itemID)
+    local out = {
+        bag               = 0,
+        bank              = 0,
+        ah                = 0,
+        mail              = 0,
+        total             = 0,
+        isCurrentCharLive = false,
+        hasUnseenAlt      = false,
+        canSyncCurrent    = false,
+    }
+    if not itemID or itemID <= 0 then return out end
+
+    local market = marketOverride or self:GetActiveMarket()
+    local me = (not marketOverride and UnitName and UnitName("player")) or ""
+    local meLower = me:lower()
+    local filterSet = self:BuildCharacterFilterSet(charFilter)
+
+    local charNames = {}
+    local seenLower = {}
+    local function AddChar(name)
+        if type(name) ~= "string" or name == "" then return end
+        local lo = name:lower()
+        if filterSet and not filterSet[lo] then return end
+        if not seenLower[lo] then
+            seenLower[lo] = true
+            table.insert(charNames, name)
+        end
+    end
+
+    if me ~= "" then AddChar(me) end
+    local inv = market.investments and market.investments[itemID]
+    if type(inv) == "table" and type(inv.byChar) == "table" then
+        for ch in pairs(inv.byChar) do AddChar(ch) end
+    end
+    if type(market.charInventory) == "table" then
+        for ch in pairs(market.charInventory) do AddChar(ch) end
+    end
+    if type(market.ownedAuctions) == "table" then
+        for ch in pairs(market.ownedAuctions) do AddChar(ch) end
+    end
+    if filterSet then
+        for lo in pairs(filterSet) do
+            if not seenLower[lo] then
+                seenLower[lo] = true
+                table.insert(charNames, lo)
+            end
+        end
+    end
+
+    local charInv = (type(market.charInventory) == "table") and market.charInventory or {}
+    local owned   = (type(market.ownedAuctions) == "table") and market.ownedAuctions or {}
+
+    local function GetOwnedAHCount(chName)
+        local oKey = FindCharKeyCaseInsensitive(owned, chName)
+        local oRec = oKey and owned[oKey] or nil
+        if type(oRec) ~= "table" or type(oRec.list) ~= "table" then return 0 end
+        local sum = 0
+        for i = 1, #oRec.list do
+            local a = oRec.list[i]
+            if type(a) == "table" and tonumber(a.itemID) == itemID then
+                sum = sum + math.max(1, math.floor((tonumber(a.qty) or 1) + 0.5))
+            end
+        end
+        return sum
+    end
+
+    for i = 1, #charNames do
+        local ch = charNames[i]
+        local lo = ch:lower()
+        local isMe = (meLower ~= "" and lo == meLower)
+        local cKey = FindCharKeyCaseInsensitive(charInv, ch)
+        local cRec = cKey and charInv[cKey] or nil
+
+        if isMe then
+            local bagQty, bankQty = self:CountItemBagAndBankOnCurrentCharacter(itemID)
+            out.bag = out.bag + bagQty
+            out.bank = out.bank + bankQty
+            out.isCurrentCharLive = true
+            out.canSyncCurrent = true
+        else
+            if type(cRec) == "table" and (tonumber(cRec.updatedAt) or 0) > 0 then
+                out.bag = out.bag + (type(cRec.bag) == "table" and (tonumber(cRec.bag[itemID]) or 0) or 0)
+                out.bank = out.bank + (type(cRec.bank) == "table" and (tonumber(cRec.bank[itemID]) or 0) or 0)
+            else
+                -- Only mark unseen if this alt actually holds tracked stock for this item
+                local altTracked = 0
+                if type(inv) == "table" and type(inv.byChar) == "table" then
+                    local bKey = FindCharKeyCaseInsensitive(inv.byChar, ch)
+                    if bKey and type(inv.byChar[bKey]) == "table" then
+                        altTracked = inv.byChar[bKey].qty or 0
+                    end
+                end
+                if altTracked > 0 then
+                    out.hasUnseenAlt = true
+                end
+            end
+        end
+
+        if type(cRec) == "table" and type(cRec.mail) == "table" then
+            out.mail = out.mail + (tonumber(cRec.mail[itemID]) or 0)
+        end
+        out.ah = out.ah + GetOwnedAHCount(ch)
+    end
+
+    out.total = out.bag + out.bank + out.ah + out.mail
+    return out
 end
 
 function DB:LogInvestmentBuy(itemID, addQty, unitCostCopper, holderAlt, notes, skipLedger)
@@ -920,10 +1149,81 @@ function DB:TransferInvestmentBetweenChars(itemID, qty, fromChar, toChar, market
     return take
 end
 
+-- Reconciles any legacy drift where inv.qty / inv.totalCost != sum(inv.byChar)
+-- or where inv.holder lists an alt with 0 remaining stock (e.g. pre-byChar manual buys).
+function DB:ReconcileInvestmentByCharDrift(marketOverride)
+    if demoModeActive and not marketOverride then return 0 end
+    local market = marketOverride or self:GetActiveMarket()
+    if type(market) ~= "table" or type(market.investments) ~= "table" then return 0 end
+
+    local fixed = 0
+    for _, inv in pairs(market.investments) do
+        if type(inv) == "table" and type(inv.byChar) == "table" then
+            local hasCharEntries = false
+            local sumQty, sumCost = 0, 0
+            for _, cb in pairs(inv.byChar) do
+                if type(cb) == "table" then
+                    hasCharEntries = true
+                    local q = math.max(0, math.floor((tonumber(cb.qty) or 0) + 0.5))
+                    cb.qty = q
+                    if q > 0 then
+                        local c = math.max(0, math.floor((tonumber(cb.totalCost) or (q * (cb.avgCost or inv.avgCost or 0))) + 0.5))
+                        cb.totalCost = c
+                        sumQty = sumQty + q
+                        sumCost = sumCost + c
+                    else
+                        cb.totalCost = 0
+                    end
+                end
+            end
+
+            if hasCharEntries then
+                local prevHolder = inv.holder or ""
+                local qtyDiff = (inv.qty or 0) ~= sumQty
+                local costDiff = math.abs((inv.totalCost or 0) - sumCost) > math.max(2, sumQty)
+                if qtyDiff or costDiff then
+                    inv.qty = sumQty
+                    inv.totalCost = math.floor(sumCost + 0.5)
+                    if sumQty > 0 then
+                        inv.avgCost = math.floor((inv.totalCost / sumQty) + 0.5)
+                    end
+                    if type(inv.byCategory) == "table" then
+                        local sh = inv.byCategory.SHUFFLE
+                        local shQty = (type(sh) == "table" and math.min(sumQty, math.max(0, math.floor((sh.qty or 0) + 0.5)))) or 0
+                        local flQty = math.max(0, sumQty - shQty)
+                        local shCost = (shQty > 0 and type(sh) == "table") and math.min(inv.totalCost, math.max(0, math.floor((sh.totalCost or (shQty * (sh.avgCost or inv.avgCost or 0))) + 0.5))) or 0
+                        local flCost = math.max(0, inv.totalCost - shCost)
+                        inv.byCategory.SHUFFLE = {
+                            qty       = shQty,
+                            totalCost = shCost,
+                            avgCost   = (shQty > 0) and math.floor((shCost / shQty) + 0.5) or (type(sh) == "table" and sh.avgCost or 0),
+                        }
+                        inv.byCategory.FLIP = {
+                            qty       = flQty,
+                            totalCost = flCost,
+                            avgCost   = (flQty > 0) and math.floor((flCost / flQty) + 0.5) or (inv.avgCost or 0),
+                        }
+                    end
+                    fixed = fixed + 1
+                end
+                RebuildInvHolderString(inv)
+                if not qtyDiff and not costDiff and (inv.holder or "") ~= prevHolder then
+                    fixed = fixed + 1
+                end
+            end
+        end
+    end
+
+    if fixed > 0 then
+        self:RefreshAllCharGoldInvValues(market)
+    end
+    return fixed
+end
+
 -- Trims tracked inventory on the specified character (default: logged-in character) down to
--- what is physically present in Bags (+ Bank if Bank frame is open) + Active AH Auctions.
--- Clears phantom stock from cooked/crafted mats, equipped gear/bags, and consumed items.
-function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride)
+-- what is physically present in Bags + Bank (even when Bank is closed!) + Active AH + Cached Mail.
+-- Optional singleItemID restricts the sync to a single item row (1-click per-row Audit Fix).
+function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride, singleItemID)
     if demoModeActive and not marketOverride then
         return { trimmedItems = 0, trimmedUnits = 0, trimmedValue = 0 }
     end
@@ -932,6 +1232,7 @@ function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride)
     if ch == "" then
         return { trimmedItems = 0, trimmedUnits = 0, trimmedValue = 0 }
     end
+    local onlyID = tonumber(singleItemID)
 
     local actualCounts = {}
     if type(physicalOverride) == "table" then
@@ -939,40 +1240,31 @@ function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride)
             actualCounts[tonumber(id)] = math.max(0, math.floor(tonumber(cnt) or 0))
         end
     else
-        -- 1. Scan Bags (0..NUM_BAG_SLOTS) + Bank (-1 and bank bags if Bank frame is open)
-        local bagIDs = {}
-        local maxBag = (NUM_BAG_SLOTS or 4)
-        for b = 0, maxBag do
-            table.insert(bagIDs, b)
-        end
-        if BankFrame and BankFrame.IsShown and BankFrame:IsShown() then
-            table.insert(bagIDs, -1)
-            local maxBankBag = (NUM_BANKBAGSLOTS or 6)
-            for b = maxBag + 1, maxBag + maxBankBag do
-                table.insert(bagIDs, b)
-            end
+        -- Refresh snapshot so Bank counts are always captured accurately (even with Bank closed!)
+        if not marketOverride then
+            self:SnapshotCurrentCharBagsAndBank(market)
         end
 
-        for bi = 1, #bagIDs do
-            local bagID = bagIDs[bi]
-            local numSlots = (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerNumSlots(bagID))
-                or (GetContainerNumSlots and GetContainerNumSlots(bagID))
-                or 0
-            for slot = 1, numSlots do
-                local itemID, stackCount
-                if C_Container and C_Container.GetContainerItemInfo then
-                    local info = C_Container.GetContainerItemInfo(bagID, slot)
-                    if type(info) == "table" then
-                        itemID = info.itemID
-                        stackCount = info.stackCount
-                    end
-                elseif GetContainerItemInfo then
-                    local _, cnt, _, _, _, _, _, _, _, id = GetContainerItemInfo(bagID, slot)
-                    itemID = id
-                    stackCount = cnt
+        local charInv = (type(market.charInventory) == "table") and market.charInventory or {}
+        local cKey = FindCharKeyCaseInsensitive(charInv, ch)
+        local cRec = cKey and charInv[cKey] or nil
+        local me = (not marketOverride and UnitName and UnitName("player")) or ""
+        local isCurrentChar = (me ~= "" and me:lower() == ch:lower())
+
+        -- 1. Bags + Bank (via GetItemCount(id, true) for current char, or cached charInventory) + Cached Mail
+        for itemID in pairs(market.investments or {}) do
+            if not onlyID or itemID == onlyID then
+                local bagQty, bankQty = 0, 0
+                if isCurrentChar then
+                    bagQty, bankQty = self:CountItemBagAndBankOnCurrentCharacter(itemID)
+                elseif type(cRec) == "table" then
+                    bagQty = (type(cRec.bag) == "table" and tonumber(cRec.bag[itemID])) or 0
+                    bankQty = (type(cRec.bank) == "table" and tonumber(cRec.bank[itemID])) or 0
                 end
-                if itemID and itemID > 0 then
-                    actualCounts[itemID] = (actualCounts[itemID] or 0) + math.max(1, tonumber(stackCount) or 1)
+                local mailQty = (type(cRec) == "table" and type(cRec.mail) == "table" and tonumber(cRec.mail[itemID])) or 0
+                local sum = bagQty + bankQty + mailQty
+                if sum > 0 then
+                    actualCounts[itemID] = sum
                 end
             end
         end
@@ -985,7 +1277,7 @@ function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride)
                 if type(oCh) == "string" and oCh:lower() == chLower and type(oRec) == "table" and type(oRec.list) == "table" then
                     for i = 1, #oRec.list do
                         local a = oRec.list[i]
-                        if type(a) == "table" and a.itemID and a.itemID > 0 then
+                        if type(a) == "table" and a.itemID and a.itemID > 0 and (not onlyID or a.itemID == onlyID) then
                             actualCounts[a.itemID] = (actualCounts[a.itemID] or 0) + math.max(1, tonumber(a.qty) or 1)
                         end
                     end
@@ -1002,7 +1294,7 @@ function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride)
     local toDelete = {}
 
     for itemID, inv in pairs(market.investments or {}) do
-        if type(inv) == "table" and type(inv.byChar) == "table" then
+        if (not onlyID or itemID == onlyID) and type(inv) == "table" and type(inv.byChar) == "table" then
             local matchedKey = nil
             for cName in pairs(inv.byChar) do
                 if cName:lower() == chLower then
@@ -1041,6 +1333,24 @@ function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride)
                     if newTotQty > 0 then
                         inv.avgCost = math.floor((inv.totalCost / newTotQty) + 0.5)
                     end
+                    -- Keep byCategory lots aligned with new aggregate qty
+                    if type(inv.byCategory) == "table" then
+                        local sh = inv.byCategory.SHUFFLE
+                        local shQty = (type(sh) == "table" and math.min(newTotQty, math.max(0, math.floor((sh.qty or 0) + 0.5)))) or 0
+                        local flQty = math.max(0, newTotQty - shQty)
+                        local shCost = (shQty > 0 and type(sh) == "table") and math.min(inv.totalCost, math.max(0, math.floor((sh.totalCost or (shQty * (sh.avgCost or inv.avgCost or 0))) + 0.5))) or 0
+                        local flCost = math.max(0, inv.totalCost - shCost)
+                        inv.byCategory.SHUFFLE = {
+                            qty       = shQty,
+                            totalCost = shCost,
+                            avgCost   = (shQty > 0) and math.floor((shCost / shQty) + 0.5) or (type(sh) == "table" and sh.avgCost or 0),
+                        }
+                        inv.byCategory.FLIP = {
+                            qty       = flQty,
+                            totalCost = flCost,
+                            avgCost   = (flQty > 0) and math.floor((flCost / flQty) + 0.5) or (inv.avgCost or 0),
+                        }
+                    end
                     inv.updatedAt = (time and time()) or 0
                     RebuildInvHolderString(inv)
 
@@ -1063,7 +1373,7 @@ function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride)
     if trimmedItems > 0 then
         self:RefreshAllCharGoldInvValues(market)
         if not marketOverride then
-            NS:FireCallback("DATA_UPDATED", nil, "INVESTMENT_UPDATED")
+            NS:FireCallback("DATA_UPDATED", onlyID, "INVESTMENT_UPDATED")
         end
     end
 
