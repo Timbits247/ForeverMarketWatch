@@ -10,7 +10,7 @@ NS.UI = UI
 
 local mainView = nil
 local selectedItemID = nil
-local selectedPage = "MARKET" -- "DASHBOARD", "MARKET", "FLIPPING", "INVENTORY", "LEDGER", "PROFITS"
+local selectedPage = "MARKET" -- "DASHBOARD", "MARKET", "FLIPPING", "ADVISOR", "INVENTORY", "LEDGER", "PROFITS"
 local selectedGroupFilter = "All"
 local selectedLowFilter = "NONE" -- "NONE", "FLIPS", "24H", "7D", "30D", "INVEST"
 local selectedCharFilter = "ALL" -- "ALL", "CHAR:<name>", "GROUP:<name>"
@@ -1350,35 +1350,39 @@ function UI.GetOrCreateMainView()
     mainView = root
 
     ----------------------------------------------------------------------------
-    -- TOP PAGE SWITCHER BAR (Dashboard | Market & Charts | Flipping | Inventory | Ledger | Profits)
+    -- TOP PAGE SWITCHER BAR (Dashboard | Market & Charts | Flipping | Advisor | Inventory | Ledger | Profits)
     ----------------------------------------------------------------------------
     local topNav = CreateFrame("Frame", nil, root)
     topNav:SetPoint("TOPLEFT", root, "TOPLEFT", 0, 0)
     topNav:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, 0)
     topNav:SetHeight(24)
 
-    local dashTabBtn = NS.CreateButton(topNav, "Dashboard", 76, 22, false)
+    local dashTabBtn = NS.CreateButton(topNav, "Dashboard", 72, 22, false)
     dashTabBtn:SetPoint("LEFT", topNav, "LEFT", 0, 0)
     root._dashTabBtn = dashTabBtn
 
-    local marketTabBtn = NS.CreateButton(topNav, "Market & Charts", 102, 22, false)
-    marketTabBtn:SetPoint("LEFT", dashTabBtn, "RIGHT", 4, 0)
+    local marketTabBtn = NS.CreateButton(topNav, "Market & Charts", 98, 22, false)
+    marketTabBtn:SetPoint("LEFT", dashTabBtn, "RIGHT", 3, 0)
     root._marketTabBtn = marketTabBtn
 
-    local flipTabBtn = NS.CreateButton(topNav, "Flipping", 82, 22, false)
-    flipTabBtn:SetPoint("LEFT", marketTabBtn, "RIGHT", 4, 0)
+    local flipTabBtn = NS.CreateButton(topNav, "Flipping", 78, 22, false)
+    flipTabBtn:SetPoint("LEFT", marketTabBtn, "RIGHT", 3, 0)
     root._flipTabBtn = flipTabBtn
 
-    local invTabBtn = NS.CreateButton(topNav, "Inventory", 70, 22, false)
-    invTabBtn:SetPoint("LEFT", flipTabBtn, "RIGHT", 4, 0)
+    local advisorTabBtn = NS.CreateButton(topNav, "Advisor", 64, 22, false)
+    advisorTabBtn:SetPoint("LEFT", flipTabBtn, "RIGHT", 3, 0)
+    root._advisorTabBtn = advisorTabBtn
+
+    local invTabBtn = NS.CreateButton(topNav, "Inventory", 66, 22, false)
+    invTabBtn:SetPoint("LEFT", advisorTabBtn, "RIGHT", 3, 0)
     root._invTabBtn = invTabBtn
 
-    local ledgerTabBtn = NS.CreateButton(topNav, "Ledger", 56, 22, false)
-    ledgerTabBtn:SetPoint("LEFT", invTabBtn, "RIGHT", 4, 0)
+    local ledgerTabBtn = NS.CreateButton(topNav, "Ledger", 54, 22, false)
+    ledgerTabBtn:SetPoint("LEFT", invTabBtn, "RIGHT", 3, 0)
     root._ledgerTabBtn = ledgerTabBtn
 
-    local profitsTabBtn = NS.CreateButton(topNav, "Profits", 56, 22, false)
-    profitsTabBtn:SetPoint("LEFT", ledgerTabBtn, "RIGHT", 4, 0)
+    local profitsTabBtn = NS.CreateButton(topNav, "Profits", 54, 22, false)
+    profitsTabBtn:SetPoint("LEFT", ledgerTabBtn, "RIGHT", 3, 0)
     root._profitsTabBtn = profitsTabBtn
 
     local fullScanBtn = NS.CreateButton(topNav, "Scan Now", 82, 22, true)
@@ -1424,6 +1428,9 @@ function UI.GetOrCreateMainView()
     end)
     root._flippingPage = flippingPage
 
+    local advisorPage = NS.AdvisorUI and NS.AdvisorUI.Create and NS.AdvisorUI.Create(contentHost, OpenItemFromSubTab) or nil
+    root._advisorPage = advisorPage
+
     local function OpenCharGroupsPopover(anchor)
         if root._charGroupsPopover then
             root._charGroupsPopover:OpenAt(anchor)
@@ -1453,6 +1460,7 @@ function UI.GetOrCreateMainView()
     dashTabBtn:SetScript("OnClick",    function() SwitchToPage("DASHBOARD") end)
     marketTabBtn:SetScript("OnClick",  function() SwitchToPage("MARKET") end)
     flipTabBtn:SetScript("OnClick",    function() SwitchToPage("FLIPPING") end)
+    advisorTabBtn:SetScript("OnClick", function() SwitchToPage("ADVISOR") end)
     invTabBtn:SetScript("OnClick",     function() SwitchToPage("INVENTORY") end)
     ledgerTabBtn:SetScript("OnClick",  function() SwitchToPage("LEDGER") end)
     profitsTabBtn:SetScript("OnClick", function() SwitchToPage("PROFITS") end)
@@ -2206,7 +2214,12 @@ function UI.GetOrCreateMainView()
     root:SetScript("OnHide", CloseAllPopovers)
 
     -- Subscribe to addon events (debounced HISTORY_UPDATED so rapid batch scans never freeze FPS)
-    NS:RegisterCallback("DATA_UPDATED", function() UI.RefreshAll() end)
+    NS:RegisterCallback("DATA_UPDATED", function(_, reason)
+        if reason == "FULL_SCAN_COMPLETE" and mainView and mainView._advisorPage and mainView._advisorPage.OnFullScanComplete then
+            mainView._advisorPage:OnFullScanComplete()
+        end
+        UI.RefreshAll()
+    end)
     NS:RegisterCallback("GROUPS_UPDATED", function() UI.RefreshGroups() end)
 
     local pendingHistoryRefresh = false
@@ -2278,9 +2291,15 @@ function UI.GetOrCreateMainView()
     NS:RegisterCallback("FULL_SCAN_STATE_CHANGED", function(active, frac, label)
         UI.RefreshFullScanButton(frac, label)
         UI.RefreshActionButtons()
+        if mainView and mainView._advisorPage and mainView._advisorPage.OnFullScanStateChanged then
+            mainView._advisorPage:OnFullScanStateChanged(active, frac, label)
+        end
     end)
     NS:RegisterCallback("FULL_SCAN_PROGRESS", function(frac, label)
         UI.RefreshFullScanButton(frac, label)
+        if mainView and mainView._advisorPage and mainView._advisorPage.OnFullScanStateChanged then
+            mainView._advisorPage:OnFullScanStateChanged(true, frac, label)
+        end
     end)
     NS:RegisterCallback("AH_SEARCH_RESULTS", function(query, results)
         if mainView and mainView:IsShown() then
@@ -2376,6 +2395,7 @@ function UI.ApplyPageVisibility()
     local isDash    = (selectedPage == "DASHBOARD")
     local isMarket  = (selectedPage == "MARKET")
     local isFlip    = (selectedPage == "FLIPPING")
+    local isAdvisor = (selectedPage == "ADVISOR")
     local isInv     = (selectedPage == "INVENTORY")
     local isLedger  = (selectedPage == "LEDGER")
     local isProfits = (selectedPage == "PROFITS")
@@ -2383,6 +2403,7 @@ function UI.ApplyPageVisibility()
     mainView._dashboardPage:SetShown(isDash)
     mainView._marketPage:SetShown(isMarket)
     if mainView._flippingPage then mainView._flippingPage:SetShown(isFlip) end
+    if mainView._advisorPage then mainView._advisorPage:SetShown(isAdvisor) end
     if mainView._inventoryPage then mainView._inventoryPage:SetShown(isInv) end
     if mainView._ledgerPage then mainView._ledgerPage:SetShown(isLedger) end
     if mainView._profitsPage then mainView._profitsPage:SetShown(isProfits) end
@@ -2390,6 +2411,7 @@ function UI.ApplyPageVisibility()
     mainView._dashTabBtn:SetActiveState(isDash)
     mainView._marketTabBtn:SetActiveState(isMarket)
     if mainView._flipTabBtn then mainView._flipTabBtn:SetActiveState(isFlip) end
+    if mainView._advisorTabBtn then mainView._advisorTabBtn:SetActiveState(isAdvisor) end
     if mainView._invTabBtn then mainView._invTabBtn:SetActiveState(isInv) end
     if mainView._ledgerTabBtn then mainView._ledgerTabBtn:SetActiveState(isLedger) end
     if mainView._profitsTabBtn then mainView._profitsTabBtn:SetActiveState(isProfits) end
@@ -3314,6 +3336,10 @@ function UI.RefreshAll()
     elseif selectedPage == "FLIPPING" then
         if mainView._flippingPage then
             mainView._flippingPage:Refresh()
+        end
+    elseif selectedPage == "ADVISOR" then
+        if mainView._advisorPage then
+            mainView._advisorPage:Refresh()
         end
     elseif selectedPage == "INVENTORY" then
         if mainView._inventoryPage then

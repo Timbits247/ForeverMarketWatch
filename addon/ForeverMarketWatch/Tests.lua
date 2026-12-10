@@ -883,6 +883,128 @@ function NS.RunSelfTests()
     local physAfterMail = NS.DB:GetPhysicalItemBreakdown(249391, "Investor", mockAuditMkt)
     AssertEq("Updated mailbox snapshot reflected (Mail = 12)", physAfterMail.mail, 12)
 
+    -- 28. v2.9.0 Advisor Engine (Anti-Bait, Craft Arb, Falling-Knife Guard, Quick Flip, Holdings & HOLD CASH)
+    AssertTrue("Advisor module loaded", NS.Advisor ~= nil and type(NS.Advisor.Analyze) == "function")
+    if NS.Advisor and NS.Advisor.Analyze then
+        local function MakePts(count, basePrice, latestPrice, baseQty, latestQty)
+            local pts = {}
+            for i = 1, count do
+                local age = (count - i) * 14400 -- every 4h
+                local p = (i == count) and latestPrice or basePrice
+                local q = (i == count) and latestQty or baseQty
+                table.insert(pts, { baseNow - age, p, p, p * 2, q })
+            end
+            return pts
+        end
+
+        local mockAdvMkt = {
+            lastFullScan = baseNow,
+            history = {
+                -- Bait test: 1u @ 32s, real wall @ 53s
+                [13463] = {
+                    name = "Dreamfoil", lastScan = baseNow,
+                    intraday = MakePts(20, 5300, 3200, 1000, 1000),
+                    orderBook = { updatedAt = baseNow, tiers = { { 3200, 1 }, { 5300, 200 } }, wallQty = 1, wallCost = 3200, nextPrice = 5300 },
+                },
+                [13466] = { name = "Plaguebloom", lastScan = baseNow, intraday = MakePts(20, 2800, 2800, 1000, 1000) },
+                [8839]  = { name = "Blindweed", lastScan = baseNow, intraday = MakePts(20, 6200, 6200, 1000, 1000) },
+                [3358]  = { name = "Khadgar's Whisker", lastScan = baseNow, intraday = MakePts(20, 950, 950, 1000, 1000) },
+                -- Craft Arb Winner: Elixir of Greater Intellect @ 42s vs 72s live craft cost
+                [9179] = {
+                    name = "Elixir of Greater Intellect", lastScan = baseNow,
+                    intraday = MakePts(20, 4200, 4200, 800, 500),
+                    orderBook = { updatedAt = baseNow, tiers = { { 4200, 80 }, { 4800, 200 } }, wallQty = 80, wallCost = 336000, nextPrice = 4800 },
+                },
+                -- Falling Knife Trap: med3 (15000) / med7 (35000) = 0.43 < 0.65 -> MUST BE REJECTED
+                [12804] = {
+                    name = "Powerful Mojo", lastScan = baseNow,
+                    intraday = (function()
+                        local p = {}
+                        for i = 1, 12 do table.insert(p, { baseNow - (7 - i*0.3)*86400, 35000, 35000, 40000, 200 }) end
+                        for i = 1, 10 do table.insert(p, { baseNow - (2.5 - i*0.25)*86400, 15000, 15000, 18000, 500 }) end
+                        table.insert(p, { baseNow, 8000, 8000, 10000, 900 })
+                        return p
+                    end)(),
+                },
+                -- Quick Wall-Gap Flip: Essence of Undeath 10u @ 1g -> next 1g 35s (med 1g 15s)
+                [12808] = {
+                    name = "Essence of Undeath", lastScan = baseNow,
+                    intraday = MakePts(20, 11500, 10000, 150, 140),
+                    orderBook = { updatedAt = baseNow, tiers = { { 10000, 10 }, { 13500, 40 } }, wallQty = 10, wallCost = 100000, nextPrice = 13500 },
+                },
+                -- Portfolio Blow-off Top: Elixir of the Sages @ 3g vs 1g 10s craft cost -> SELL_NOW
+                [13447] = {
+                    name = "Elixir of the Sages", lastScan = baseNow,
+                    intraday = MakePts(20, 10000, 30000, 100, 350),
+                    orderBook = { updatedAt = baseNow, tiers = { { 30000, 50 }, { 35000, 100 } }, wallQty = 50, wallCost = 1500000, nextPrice = 35000 },
+                },
+                -- Underwater Holding: Essence of Fire @ 98s vs 1g 30s avg -> HOLD
+                [7078] = {
+                    name = "Essence of Fire", lastScan = baseNow,
+                    intraday = MakePts(20, 13000, 9800, 500, 1500),
+                },
+            },
+            investments = {
+                [13447] = { name = "Elixir of the Sages", qty = 30, avgCost = 8800, totalCost = 264000, holder = "Investor" },
+                [7078]  = { name = "Essence of Fire",     qty = 10, avgCost = 13000, totalCost = 130000, holder = "Investor" },
+            },
+            charInventory = {},
+            ownedAuctions = {},
+            charGold = { Investor = { current = 1500000 } },
+            charGroups = {},
+        }
+
+        -- Anti-bait check on Dreamfoil
+        local realDF = NS.Advisor.ExtractOrderBookFloor(mockAdvMkt.history[13463], baseNow)
+        AssertEq("Anti-bait skipped 1u 32s Dreamfoil -> real floor 53s", realDF, 5300)
+
+        -- Full analysis with 150g cash
+        local advRes = NS.Advisor:Analyze({
+            marketOverride = mockAdvMkt,
+            cashOverride   = 1500000,
+            nowOverride    = baseNow,
+            minNetROI      = 25,
+            reservePct     = 20,
+            commoditiesOnly = true,
+        })
+        AssertEq("Advisor deploys when high-conviction setups exist", advRes.stance, "DEPLOY")
+        AssertTrue("Advisor preserves >= 20% reserve cash", (advRes.totalCash - advRes.allocatedTotal) >= advRes.reserveCash)
+
+        local foundCraftArb, foundQuick, foundKnife = false, false, false
+        for i = 1, #advRes.buyRows do
+            local r = advRes.buyRows[i]
+            if r.itemID == 9179 and r.tag == "CRAFT_ARB" then foundCraftArb = true end
+            if r.itemID == 12808 and r.tag == "QUICK_FLIP" then foundQuick = true end
+            if r.itemID == 12804 then foundKnife = true end
+        end
+        AssertTrue("Advisor flagged Elixir of Greater Intellect as CRAFT_ARB", foundCraftArb)
+        AssertTrue("Advisor flagged Essence of Undeath as QUICK_FLIP", foundQuick)
+        AssertTrue("Advisor rejected falling-knife Powerful Mojo", not foundKnife)
+
+        local foundSellNow, foundHold = false, false
+        for i = 1, #advRes.holdingRows do
+            local h = advRes.holdingRows[i]
+            if h.itemID == 13447 and h.tag == "SELL_NOW" then foundSellNow = true end
+            if h.itemID == 7078 and h.tag == "HOLD" then foundHold = true end
+        end
+        AssertTrue("Holdings Advisor flagged blow-off Elixir of the Sages as SELL_NOW", foundSellNow)
+        AssertTrue("Holdings Advisor flagged dipped Essence of Fire as HOLD", foundHold)
+
+        -- Guardrail test 1: Low cash (<10g) -> HOLD_CASH
+        local lowCashRes = NS.Advisor:Analyze({ marketOverride = mockAdvMkt, cashOverride = 80000, nowOverride = baseNow })
+        AssertEq("Low cash (8g) triggers HOLD_CASH stance", lowCashRes.stance, "HOLD_CASH")
+        AssertEq("Low cash returns 0 buy picks", #lowCashRes.buyRows, 0)
+
+        -- Guardrail test 2: High cash (200g) but no setups pass 95% ROI -> HOLD_CASH
+        local strictRes = NS.Advisor:Analyze({ marketOverride = mockAdvMkt, cashOverride = 2000000, nowOverride = baseNow, minNetROI = 95 })
+        AssertEq("No passing setups triggers HOLD_CASH stance", strictRes.stance, "HOLD_CASH")
+        AssertEq("No passing setups returns 0 buy picks", #strictRes.buyRows, 0)
+
+        -- Copyable AI Brief contains stance & picks
+        local briefText = NS.Advisor:BuildCopyableBrief(advRes)
+        AssertTrue("Copyable AI Brief generated cleanly", type(briefText) == "string" and briefText:find("BUY PLAYS", 1, true) ~= nil)
+    end
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then

@@ -462,8 +462,38 @@ Arbitrage.RECIPES = {
     {
         name = "Greater Frost Protection Potion",
         profession = "Alchemy",
-        productID = 13460, productQty = 1,
+        productID = 13456, productQty = 1,
         reagents = { { 7070, 1 }, { 13463, 1 } }, -- 1x Elemental Water + 1x Dreamfoil
+    },
+    {
+        name = "Elixir of Greater Defense",
+        profession = "Alchemy",
+        productID = 13445, productQty = 1,
+        reagents = { { 8838, 1 }, { 13423, 2 } }, -- 1x Sungrass + 2x Stonescale Oil
+    },
+    {
+        name = "Elixir of the Sages",
+        profession = "Alchemy",
+        productID = 13447, productQty = 1,
+        reagents = { { 13463, 1 }, { 13466, 2 } }, -- 1x Dreamfoil + 2x Plaguebloom
+    },
+    {
+        name = "Elixir of Shadow Power",
+        profession = "Alchemy",
+        productID = 9264, productQty = 1,
+        reagents = { { 8845, 3 } }, -- 3x Ghost Mushroom
+    },
+    {
+        name = "Elixir of Fire Power",
+        profession = "Alchemy",
+        productID = 6373, productQty = 1,
+        reagents = { { 6371, 2 }, { 3356, 1 } }, -- 2x Fire Oil + 1x Kingsblood
+    },
+    {
+        name = "Elixir of Frost Power",
+        profession = "Alchemy",
+        productID = 17708, productQty = 1,
+        reagents = { { 3819, 2 }, { 3358, 1 } }, -- 2x Wintersbite + 1x Khadgar's Whisker
     },
     {
         name = "Mighty Rage Potion",
@@ -621,7 +651,13 @@ Arbitrage.RECIPES = {
         name = "Smoked Desert Dumplings",
         profession = "Cooking & Fishing",
         productID = 20452, productQty = 1,
-        reagents = { { 20424, 1 } }, -- 1x Sandworm Meat
+        reagents = { { 20424, 1 }, { 3713, 1, 144 } }, -- 1x Sandworm Meat + 1x Soothing Spices
+    },
+    {
+        name = "Runn Tum Tuber Surprise",
+        profession = "Cooking & Fishing",
+        productID = 18254, productQty = 1,
+        reagents = { { 18255, 1 }, { 3713, 1, 144 } }, -- 1x Runn Tum Tuber + 1x Soothing Spices
     },
 }
 
