@@ -23,8 +23,13 @@ local NON_COMMODITY_PREFIXES = {
     "^manual:",
     "^book:",
     "^scroll of ",
+    "^scroll:",
     "^libram of ",
     "^craftsman's writ",
+    "^sealed ",
+    "^waylaid crate",
+    "^cat carrier",
+    "^blueprint:",
     "^ace of ",
     "^two of ",
     "^three of ",
@@ -100,6 +105,16 @@ end
 function Advisor.IsPureCommodity(itemID, name, maxStack, qty)
     local known = GetKnownCommodityIDs()
     if known[itemID] then return true end
+    -- Watchlisted items are explicitly trusted by the user
+    if NS.DB and NS.DB.GetWatchItem and NS.DB:GetWatchItem(itemID) then
+        if type(name) == "string" and name ~= "" then
+            local lo = name:lower()
+            for i = 1, #NON_COMMODITY_PREFIXES do
+                if lo:find(NON_COMMODITY_PREFIXES[i]) then return false end
+            end
+        end
+        return true
+    end
     if type(name) == "string" and name ~= "" then
         local lo = name:lower()
         for i = 1, #NON_COMMODITY_PREFIXES do
@@ -111,8 +126,28 @@ function Advisor.IsPureCommodity(itemID, name, maxStack, qty)
     if maxStack and maxStack == 1 then
         return false
     end
-    -- When WoW item cache hasn't loaded maxStack yet, require healthy stackable market depth
-    if (not maxStack) and (qty or 0) < 25 then
+    -- Require WoW item class to be Trade Goods (7) or Consumable (0) when available
+    -- (blocks quest junk like Magic Candle, holiday candy, custom housing props, and BoE gear!)
+    local classID = nil
+    if C_Item and C_Item.GetItemInfoInstant then
+        local _, _, _, _, _, cid = C_Item.GetItemInfoInstant(itemID)
+        classID = tonumber(cid)
+    elseif GetItemInfoInstant then
+        local _, _, _, _, _, cid = GetItemInfoInstant(itemID)
+        classID = tonumber(cid)
+    end
+    if classID ~= nil then
+        if classID ~= 0 and classID ~= 7 then
+            return false
+        end
+    else
+        -- Offline/unit-test fallback: require healthy stackable market depth
+        if (not maxStack) and (qty or 0) < 25 then
+            return false
+        end
+    end
+    -- For non-catalog items, require strong liquidity so thin fringe items never crowd out real raid mats
+    if (qty or 0) < 40 then
         return false
     end
     return true
@@ -613,11 +648,13 @@ function Advisor:Analyze(opts)
                     local name, icon, quality, maxStack = ResolveItemMeta(itemID, hist, nil)
                     local okCommodity = (not commoditiesOnly) or Advisor.IsPureCommodity(itemID, name, maxStack, st.qty)
                     if okCommodity then
-                        -- Strategy B: Mean-Reversion Dip Buy (with Falling-Knife & Supply-Flood guards!)
+                        -- Strategy B: Mean-Reversion Dip Buy (with Falling-Knife, Supply-Flood & Overpriced-Craft guards!)
                         if st.realFloor >= 1500 and st.qty >= 20 and st.med7 > 0 and st.med3 > 0 then
                             local notFallingKnife = (st.med3 / st.med7) >= 0.65
                             local notSupplyFlood = not (st.d24q and st.d24q >= 150 and st.d24p and st.d24p <= -10)
-                            if notFallingKnife and notSupplyFlood then
+                            local dipCraft = Advisor.ComputeRecipeCraftCost(itemID, market, maxScanTs, statsCache)
+                            local notWayOverCraft = (not dipCraft) or (dipCraft <= 0) or (st.realFloor <= dipCraft * 1.45)
+                            if notFallingKnife and notSupplyFlood and notWayOverCraft then
                                 local net3 = (((st.med3 * (1 - cutRate)) - st.realFloor) / st.realFloor) * 100
                                 local net7 = (((st.med7 * (1 - cutRate)) - st.realFloor) / st.realFloor) * 100
                                 if net3 >= minNetROI and net7 >= minNetROI then
@@ -626,9 +663,10 @@ function Advisor:Analyze(opts)
                                     local exit2 = math.floor((math.max(st.med3, st.med7) * 0.98) + 0.5)
                                     if exit2 <= exit1 then exit2 = math.floor((exit1 * 1.12) + 0.5) end
                                     local shockBonus = (st.d24q and st.d24q <= -25) and 20 or 0
+                                    local catalogBonus = (GetKnownCommodityIDs()[itemID]) and 35 or 0
                                     local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
                                     local dipPct = math.floor((math.abs((st.realFloor - st.med7) / st.med7) * 100) + 0.5)
-                                    local score = 85 + math.min(75, math.min(net3, net7)) + shockBonus
+                                    local score = 85 + catalogBonus + math.min(60, math.min(net3, net7)) + shockBonus
                                     local shortSup = (st.d24q and st.d24q <= -15) and string.format(" · Qty %d%%", math.floor(st.d24q + 0.5)) or ""
                                     RegisterCandidate({
                                         kind         = "BUY",
@@ -722,8 +760,13 @@ function Advisor:Analyze(opts)
     local quickRows = {}
     local remainingBudget = deployableCash
     local allocatedTotal = 0
-    local perItemCap = math.max(50000, math.floor(deployableCash * 0.30))
-    local maxExposure = math.max(75000, math.floor(totalCash * 0.35))
+    local totalOwnedCost = 0
+    for _, cVal in pairs(ownedCostByItem) do
+        totalOwnedCost = totalOwnedCost + (cVal or 0)
+    end
+    local totalEquity = totalCash + totalOwnedCost
+    local perItemCap = math.max(50000, math.floor(deployableCash * 0.32))
+    local maxExposure = math.max(100000, math.floor(totalEquity * 0.28))
 
     for i = 1, #sortedCands do
         local c = sortedCands[i]
