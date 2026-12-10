@@ -431,31 +431,39 @@ function Advisor:Analyze(opts)
         local netPnLPct = (avgCost > 0 and livePrice > 0) and ((((livePrice * (1 - cutRate)) - avgCost) / avgCost) * 100) or nil
         local craftCost = Advisor.ComputeRecipeCraftCost(itemID, market, maxScanTs, statsCache)
 
-        local tag, actionShort, actionDetail, reason, priority
+        local tag, actionShort, actionDetail, reason, shortWhy, priority
         local exit1, exit2 = 0, 0
+        local listQty, holdQty = 0, realQty
 
         if livePrice <= 0 then
             tag = "HOLD"
             actionShort = "HOLD (No Scan)"
             actionDetail = "Scan AH to value"
             reason = "No recent AH price found — run a Full Scan before listing."
+            shortWhy = "No recent scan"
             priority = 30
         elseif craftCost and craftCost > 0 and livePrice >= math.floor(craftCost * 1.45) then
             -- Blow-off top above craft cost (e.g. Elixir of the Sages at 3g vs 1g 10s craft cost!)
             tag = "SELL_NOW"
             exit1 = math.max(1, livePrice - 1)
+            listQty = math.max(1, math.floor(realQty * 0.8 + 0.5))
+            holdQty = math.max(0, realQty - listQty)
             actionShort = "SELL NOW @ " .. NS.FormatMoney(exit1, true)
-            actionDetail = string.format("Sell 75-100%% (%d/%d) tonight", math.max(1, math.floor(realQty * 0.8 + 0.5)), realQty)
+            actionDetail = string.format("Sell 75-100%% (%d/%d) tonight", listQty, realQty)
             reason = string.format("Blow-off top: %.1fx craft cost (%s) — sell before crafters undercut!", livePrice / craftCost, NS.FormatMoney(craftCost, true))
+            shortWhy = string.format("%.1fx Craft (%s)", livePrice / craftCost, NS.FormatMoney(craftCost, true))
             priority = 100
             sellAlertCount = sellAlertCount + 1
         elseif netPnLPct and netPnLPct >= 55 and ((st.d24q and st.d24q >= 100) or (st.med7 > 0 and livePrice >= st.med7 * 1.35)) then
             tag = "SELL_NOW"
             exit1 = math.max(1, livePrice - 1)
+            listQty = realQty
+            holdQty = 0
             actionShort = "SELL NOW @ " .. NS.FormatMoney(exit1, true)
             actionDetail = string.format("Lock in %s profit (%du)", NS.FormatSignedPct(netPnLPct, 0), realQty)
             local supNote = (st.d24q and st.d24q >= 100) and string.format(" · Supply +%d%% (24h)", math.floor(st.d24q + 0.5)) or ""
             reason = string.format("Up %s net above avg buy (%s)%s — take profits into strength.", NS.FormatSignedPct(netPnLPct, 1), NS.FormatMoney(avgCost, true), supNote)
+            shortWhy = (st.d24q and st.d24q >= 100) and string.format("Spike · Qty +%d%%", math.floor(st.d24q + 0.5)) or "Take Profit Spike"
             priority = 95
             sellAlertCount = sellAlertCount + 1
         elseif (netPnLPct and netPnLPct >= 15) or (craftCost and craftCost > 0 and livePrice < craftCost * 0.85) then
@@ -473,33 +481,39 @@ function Advisor:Analyze(opts)
             if st.nextPrice and st.nextPrice > breakEven and st.nextPrice < exit1 then
                 exit1 = math.max(breakEven + 1, st.nextPrice - 1)
             end
-            local listTotal = math.max(1, math.floor(realQty * 0.50))
-            local q1 = math.max(1, math.floor(listTotal * 0.55 + 0.5))
-            local q2 = math.max(0, listTotal - q1)
-            local holdQ = math.max(0, realQty - listTotal)
+            listQty = math.max(1, math.floor(realQty * 0.50))
+            local q1 = math.max(1, math.floor(listQty * 0.55 + 0.5))
+            local q2 = math.max(0, listQty - q1)
+            holdQty = math.max(0, realQty - listQty)
             if q2 > 0 then
                 actionShort = string.format("LADDER: %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true))
-                actionDetail = string.format("24h: %d@%s · %d@%s · Hold %d", q1, NS.FormatMoney(exit1, true), q2, NS.FormatMoney(exit2, true), holdQ)
+                actionDetail = string.format("24h: %d@%s · %d@%s · Hold %d", q1, NS.FormatMoney(exit1, true), q2, NS.FormatMoney(exit2, true), holdQty)
             else
                 actionShort = "LADDER @ " .. NS.FormatMoney(exit1, true)
-                actionDetail = string.format("List %d @ %s (24h) · Hold %d", q1, NS.FormatMoney(exit1, true), holdQ)
+                actionDetail = string.format("List %d @ %s (24h) · Hold %d", q1, NS.FormatMoney(exit1, true), holdQty)
             end
             if craftCost and craftCost > livePrice * 1.15 then
                 reason = string.format("Still below craft cost (%s) — ladder 50%% at target exits & hold core.", NS.FormatMoney(craftCost, true))
+                shortWhy = "Below Craft " .. NS.FormatMoney(craftCost, true)
             else
                 reason = string.format("In profit (%s net) — ladder 24h target exits without undercutting floor.", NS.FormatSignedPct(netPnLPct or 0, 1))
+                shortWhy = "In Profit · 24h Ladder"
             end
             priority = 70
         else
             tag = "HOLD"
             local reboundTarget = math.max(breakEven, (st.med7 and st.med7 > 0) and st.med7 or breakEven)
             exit1 = reboundTarget
+            listQty = 0
+            holdQty = realQty
             actionShort = "HOLD (BE " .. NS.FormatMoney(breakEven, true) .. ")"
             actionDetail = "Target rebound: " .. NS.FormatMoney(reboundTarget, true)
             if netPnLPct and netPnLPct < 0 then
                 reason = string.format("Temporarily %s below break-even (%s) — don't panic sell into dip.", NS.FormatSignedPct(netPnLPct, 1), NS.FormatMoney(breakEven, true))
+                shortWhy = "Dip · Wait Rebound"
             else
                 reason = string.format("Near entry (%s avg) — wait for %s+ to clear 5%% AH cut cleanly.", NS.FormatMoney(avgCost, true), NS.FormatMoney(reboundTarget, true))
+                shortWhy = "Near Entry · Wait"
             end
             priority = 40
         end
@@ -512,6 +526,8 @@ function Advisor:Analyze(opts)
             icon         = icon,
             quality      = quality,
             qty          = realQty,
+            listQty      = listQty,
+            holdQty      = holdQty,
             entryPrice   = avgCost,
             livePrice    = livePrice,
             breakEven    = breakEven,
@@ -521,6 +537,7 @@ function Advisor:Analyze(opts)
             actionShort  = actionShort,
             actionDetail = actionDetail,
             reason       = reason,
+            shortWhy     = shortWhy,
             score        = priority + math.max(-20, math.min(50, netPnLPct or 0)),
         })
     end
@@ -562,6 +579,7 @@ function Advisor:Analyze(opts)
                             local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
                             local matStr = topMat and (" (" .. topMat .. " spiked)") or ""
                             local score = 120 + math.min(90, netToCraft) + supBonus
+                            local shortSup = (st.d24q and st.d24q <= -15) and string.format(" · Qty %d%%", math.floor(st.d24q + 0.5)) or ""
                             RegisterCandidate({
                                 kind         = "BUY",
                                 tag          = "CRAFT_ARB",
@@ -578,6 +596,7 @@ function Advisor:Analyze(opts)
                                 actionShort  = string.format("BUY -> Ladder %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true)),
                                 actionDetail = string.format("Buy <= %s · Hold/Ladder 24h", NS.FormatMoney(entryMax, true)),
                                 reason       = string.format("+%d%% net below craft cost (%s)%s%s.", math.floor(netToCraft + 0.5), NS.FormatMoney(craftCost, true), matStr, supStr),
+                                shortWhy     = "Craft " .. NS.FormatMoney(craftCost, true) .. shortSup,
                                 score        = score,
                             })
                         end
@@ -610,6 +629,7 @@ function Advisor:Analyze(opts)
                                     local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
                                     local dipPct = math.floor((math.abs((st.realFloor - st.med7) / st.med7) * 100) + 0.5)
                                     local score = 85 + math.min(75, math.min(net3, net7)) + shockBonus
+                                    local shortSup = (st.d24q and st.d24q <= -15) and string.format(" · Qty %d%%", math.floor(st.d24q + 0.5)) or ""
                                     RegisterCandidate({
                                         kind         = "BUY",
                                         tag          = "DIP_BUY",
@@ -626,6 +646,7 @@ function Advisor:Analyze(opts)
                                         actionShort  = string.format("BUY -> Ladder %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true)),
                                         actionDetail = string.format("Buy <= %s · Target 3D/7D rebound", NS.FormatMoney(entryMax, true)),
                                         reason       = string.format("-%d%% below 7D Med (%s) · 3D stable (%s)%s.", dipPct, NS.FormatMoney(st.med7, true), NS.FormatMoney(st.med3, true), supStr),
+                                        shortWhy     = string.format("-%d%% vs 7D (%s)%s", dipPct, NS.FormatMoney(st.med7, true), shortSup),
                                         score        = score,
                                     })
                                 end
@@ -670,6 +691,7 @@ function Advisor:Analyze(opts)
                                                 actionShort  = "RELIST NOW @ " .. NS.FormatMoney(relistP, true),
                                                 actionDetail = string.format("Sweep %du (%s) -> Relist 24h", cumQty, NS.FormatMoney(cumCost, true)),
                                                 reason       = string.format("Wall gap: %du (%s) -> next tier %s (+%s / +%d%% net).", cumQty, NS.FormatMoney(cumCost, true), NS.FormatMoney(nextP, true), NS.FormatMoney(netProfit, true), math.floor(netRoi + 0.5)),
+                                                shortWhy     = "Wall Gap -> " .. NS.FormatMoney(nextP, true),
                                                 score        = score,
                                             })
                                             break

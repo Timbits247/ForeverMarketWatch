@@ -1,24 +1,22 @@
 -- AdvisorUI.lua
--- In-Game Trading Playbook & Capital-Preservation Advisor Tab:
---   * 1-click "What to Buy" button: auto-runs a fresh Full AH Scan if at the AH & off cooldown,
---     then analyzes AH orderBook tiers, craft costs, 3D/7D medians, live Cash & Inventory.
---   * Displays exact Target Entry, Suggested Action (Buy + Ladder Exits, Quick Relist, Sell Now,
---     Ladder List, Hold), Reason Why, and 1-click ToS-safe Auctionator Search / Post jump.
---   * Includes "HOLD CASH" protection banner whenever no setups meet strict margin/safety rules
---     and a 1-click "Brief" copyable export popup for macro chat/LLM checks.
+-- Clean, 1-Second Glanceable Trading Playbook Tab:
+--   * Bold color-coded Action Badges (BUY / FLIP / SELL / LADDER / HOLD) on every row.
+--   * Crisp numeric columns (Qty/Spend, Entry -> Exit, Net ROI + 3-word signal) — zero walls of text.
+--   * 1-click "What to Buy" auto-triggers a Fresh Full Scan at the AH when off cooldown,
+--     then renders actionable rows with 1-click ToS-safe Auctionator Search / Post buttons.
 
 local _, NS = ...
 
 local AdvisorUI = {}
 NS.AdvisorUI = AdvisorUI
 
-local TAG_STYLES = {
-    CRAFT_ARB  = { label = "CRAFT ARB",  hex = "|cFF22EB70" },
-    DIP_BUY    = { label = "DIP BUY",    hex = "|cFF52E0FF" },
-    QUICK_FLIP = { label = "QUICK FLIP", hex = "|cFFFFD100" },
-    SELL_NOW   = { label = "SELL NOW",   hex = "|cFFF55954" },
-    LADDER     = { label = "LADDER",     hex = "|cFF38D972" },
-    HOLD       = { label = "HOLD",       hex = "|cFFC9B99B" },
+local BADGE_STYLES = {
+    CRAFT_ARB  = { pill = "BUY",    sub = "Craft Arb", bg = { 0.08, 0.34, 0.17, 0.95 }, border = { 0.22, 0.85, 0.45, 0.95 }, hex = "|cFF22EB70" },
+    DIP_BUY    = { pill = "BUY",    sub = "Dip Buy",   bg = { 0.07, 0.26, 0.34, 0.95 }, border = { 0.32, 0.86, 1.00, 0.95 }, hex = "|cFF52E0FF" },
+    QUICK_FLIP = { pill = "FLIP",   sub = "Wall Gap",  bg = { 0.36, 0.28, 0.06, 0.95 }, border = { 1.00, 0.82, 0.15, 0.95 }, hex = "|cFFFFD100" },
+    SELL_NOW   = { pill = "SELL",   sub = "Sell Now",  bg = { 0.40, 0.10, 0.10, 0.95 }, border = { 0.96, 0.34, 0.32, 0.95 }, hex = "|cFFF55954" },
+    LADDER     = { pill = "LADDER", sub = "24h Split", bg = { 0.10, 0.30, 0.22, 0.95 }, border = { 0.24, 0.84, 0.56, 0.95 }, hex = "|cFF38D972" },
+    HOLD       = { pill = "HOLD",   sub = "Sit Tight", bg = { 0.20, 0.18, 0.16, 0.95 }, border = { 0.55, 0.50, 0.42, 0.85 }, hex = "|cFFC9B99B" },
 }
 
 local ROI_CYCLE = { 15, 25, 35 }
@@ -42,7 +40,7 @@ local function CreateBriefModal(parent)
 
     local title = modal:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     title:SetPoint("TOPLEFT", modal, "TOPLEFT", 14, -12)
-    title:SetText("Copyable AI Market Brief  |cFF9E9280(Press Ctrl+C to copy)|r")
+    title:SetText("Copyable AI Market Brief  |cFF9E9280(Ctrl+C to copy)|r")
 
     local closeBtn = CreateFrame("Button", nil, modal, "UIPanelCloseButton")
     closeBtn:SetPoint("TOPRIGHT", modal, "TOPRIGHT", -4, -4)
@@ -103,41 +101,33 @@ function AdvisorUI.Create(parent, onOpenItem)
     local briefModal = CreateBriefModal(frame)
 
     ----------------------------------------------------------------------------
-    -- 1. TOP STANCE & KPI BANNER
+    -- 1. COMPACT 1-LINE VERDICT & BANKROLL STRIP (Instant Glance!)
     ----------------------------------------------------------------------------
     local topBanner = NS.CreatePanel(frame, nil, NS.COLORS.BG_CARD, NS.COLORS.BORDER_ACCENT, false)
     topBanner:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
     topBanner:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
-    topBanner:SetHeight(54)
+    topBanner:SetHeight(34)
 
-    local stanceTitle = topBanner:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    stanceTitle:SetPoint("TOPLEFT", topBanner, "TOPLEFT", 10, -8)
-    stanceTitle:SetPoint("RIGHT", topBanner, "RIGHT", -290, 0)
-    stanceTitle:SetJustifyH("LEFT")
-    stanceTitle:SetWordWrap(false)
-    stanceTitle:SetText("|cFFFFD100Ready|r — Click |cFF38D972What to Buy|r to scan & generate your playbook.")
+    local verdictPill = NS.CreatePanel(topBanner, nil, { 0.16, 0.14, 0.10, 0.95 }, NS.COLORS.BORDER_ACCENT, false)
+    verdictPill:SetSize(116, 22)
+    verdictPill:SetPoint("LEFT", topBanner, "LEFT", 8, 0)
+    local verdictTxt = verdictPill:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    verdictTxt:SetPoint("CENTER", verdictPill, "CENTER", 0, 0)
+    verdictTxt:SetText("|cFFFFD100READY|r")
 
-    local stanceSub = topBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    stanceSub:SetPoint("BOTTOMLEFT", topBanner, "BOTTOMLEFT", 10, 8)
-    stanceSub:SetPoint("RIGHT", topBanner, "RIGHT", -290, 0)
-    stanceSub:SetJustifyH("LEFT")
-    stanceSub:SetWordWrap(false)
-    stanceSub:SetTextColor(0.82, 0.76, 0.66, 1)
-    stanceSub:SetText("Enforces >=25% net ROI, anti-bait depth, falling-knife block & cash reserve.")
+    local summaryLeft = topBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    summaryLeft:SetPoint("LEFT", verdictPill, "RIGHT", 10, 0)
+    summaryLeft:SetPoint("RIGHT", topBanner, "RIGHT", -330, 0)
+    summaryLeft:SetJustifyH("LEFT")
+    summaryLeft:SetWordWrap(false)
+    summaryLeft:SetText("Click |cFF38D972What to Buy|r to scan & rank plays.")
 
     local kpiRight = topBanner:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    kpiRight:SetPoint("TOPRIGHT", topBanner, "TOPRIGHT", -10, -9)
-    kpiRight:SetWidth(276)
+    kpiRight:SetPoint("RIGHT", topBanner, "RIGHT", -10, 0)
+    kpiRight:SetWidth(316)
     kpiRight:SetJustifyH("RIGHT")
     kpiRight:SetWordWrap(false)
     kpiRight:SetText("Cash: --")
-
-    local kpiRightSub = topBanner:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    kpiRightSub:SetPoint("BOTTOMRIGHT", topBanner, "BOTTOMRIGHT", -10, 9)
-    kpiRightSub:SetWidth(276)
-    kpiRightSub:SetJustifyH("RIGHT")
-    kpiRightSub:SetWordWrap(false)
-    kpiRightSub:SetText("Reserve: 20%  ·  Scan: --")
 
     ----------------------------------------------------------------------------
     -- 2. CONTROLS & FILTER BAR
@@ -152,10 +142,10 @@ function AdvisorUI.Create(parent, onOpenItem)
 
     local viewBtns = {}
     local viewDefs = {
-        { id = "BUY",      label = "Buy List", w = 62 },
-        { id = "HOLDINGS", label = "Holdings", w = 72 },
-        { id = "QUICK",    label = "Quick",    w = 48 },
-        { id = "ALL",      label = "All",      w = 30 },
+        { id = "BUY",      label = "Buy List", w = 66 },
+        { id = "HOLDINGS", label = "Holdings", w = 78 },
+        { id = "QUICK",    label = "Quick",    w = 54 },
+        { id = "ALL",      label = "All",      w = 32 },
     }
     local prevBtn = runBtn
     for i = 1, #viewDefs do
@@ -182,13 +172,13 @@ function AdvisorUI.Create(parent, onOpenItem)
     local scopeBtn = NS.CreateButton(ctrlBar, "Char", 48, 22, false)
     scopeBtn:SetPoint("RIGHT", briefBtn, "LEFT", -3, 0)
 
-    local resBtn = NS.CreateButton(ctrlBar, "Res 20%", 58, 22, false)
+    local resBtn = NS.CreateButton(ctrlBar, "Res 20%", 56, 22, false)
     resBtn:SetPoint("RIGHT", scopeBtn, "LEFT", -3, 0)
 
-    local roiBtn = NS.CreateButton(ctrlBar, "ROI 25%", 58, 22, false)
+    local roiBtn = NS.CreateButton(ctrlBar, "ROI 25%", 56, 22, false)
     roiBtn:SetPoint("RIGHT", resBtn, "LEFT", -3, 0)
 
-    local commBtn = NS.CreateButton(ctrlBar, "Commodities", 80, 22, false)
+    local commBtn = NS.CreateButton(ctrlBar, "Commodities", 78, 22, false)
     commBtn:SetPoint("RIGHT", roiBtn, "LEFT", -3, 0)
 
     local function UpdateSettingButtons()
@@ -223,7 +213,7 @@ function AdvisorUI.Create(parent, onOpenItem)
     UpdateSettingButtons()
 
     ----------------------------------------------------------------------------
-    -- 3. PLAYBOOK RECOMMENDATION TABLE
+    -- 3. SCANNABLE ACTION TABLE (Badge | Item | Qty/Gold | Price Plan | Signal | Go)
     ----------------------------------------------------------------------------
     local tablePanel = NS.CreatePanel(frame, nil, NS.COLORS.BG_PANEL, NS.COLORS.BORDER, false)
     tablePanel:SetPoint("TOPLEFT", ctrlBar, "BOTTOMLEFT", 0, -6)
@@ -243,11 +233,11 @@ function AdvisorUI.Create(parent, onOpenItem)
         return fs
     end
 
-    MakeHdrLabel("Item / Strategy",          "LEFT",  "LEFT",  "LEFT",    8,   196)
-    MakeHdrLabel("Target Entry / Size",      "LEFT",  "LEFT",  "LEFT",  210,   126)
-    MakeHdrLabel("Suggested Action & Exits", "LEFT",  "LEFT",  "LEFT",  342,   196)
-    local reasonHdr = MakeHdrLabel("Reason Why", "LEFT", "LEFT", "LEFT", 544, nil)
-    reasonHdr:SetPoint("RIGHT", hdr, "RIGHT", -68, 0)
+    MakeHdrLabel("Action",       "CENTER", "LEFT",  "LEFT",    8,   56)
+    MakeHdrLabel("Item",         "LEFT",   "LEFT",  "LEFT",   74,  184)
+    MakeHdrLabel("Qty / Gold",   "RIGHT",  "RIGHT", "RIGHT", -404,  88)
+    MakeHdrLabel("Entry -> Exit","LEFT",   "RIGHT", "RIGHT", -202, 190)
+    MakeHdrLabel("Margin / Why", "RIGHT",  "RIGHT", "RIGHT",  -68, 128)
 
     local scroll = CreateFrame("ScrollFrame", "ForeverMarketWatchAdvisorScroll", tablePanel, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
@@ -266,13 +256,13 @@ function AdvisorUI.Create(parent, onOpenItem)
 
     local emptyTxt = tablePanel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
     emptyTxt:SetPoint("CENTER", tablePanel, "CENTER", 0, 0)
-    emptyTxt:SetWidth(520)
+    emptyTxt:SetWidth(460)
     emptyTxt:SetJustifyH("CENTER")
     emptyTxt:SetTextColor(0.85, 0.78, 0.64, 1)
     emptyTxt:Hide()
 
     local rows = {}
-    local ROW_H = 44
+    local ROW_H = 38
 
     local function GetOrCreateRow(idx)
         if rows[idx] then return rows[idx] end
@@ -291,69 +281,96 @@ function AdvisorUI.Create(parent, onOpenItem)
         hl:SetAlpha(0)
         r.hl = hl
 
+        -- 1. Bold Color-Coded Action Pill (far left)
+        local badge = CreateFrame("Frame", nil, r)
+        badge:SetSize(56, 22)
+        badge:SetPoint("LEFT", r, "LEFT", 8, 0)
+        local bFill = badge:CreateTexture(nil, "BACKGROUND")
+        bFill:SetAllPoints()
+        local bTop = badge:CreateTexture(nil, "BORDER")
+        bTop:SetPoint("TOPLEFT", 0, 0); bTop:SetPoint("TOPRIGHT", 0, 0); bTop:SetHeight(1)
+        local bBot = badge:CreateTexture(nil, "BORDER")
+        bBot:SetPoint("BOTTOMLEFT", 0, 0); bBot:SetPoint("BOTTOMRIGHT", 0, 0); bBot:SetHeight(1)
+        local bTxt = badge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        bTxt:SetPoint("CENTER", badge, "CENTER", 0, 0)
+        r.badgeFill = bFill
+        r.badgeTop  = bTop
+        r.badgeBot  = bBot
+        r.badgeTxt  = bTxt
+
+        -- 2. Item Icon + Name + tiny 2-word sub-tag
         local iconBg = r:CreateTexture(nil, "BORDER")
-        iconBg:SetSize(30, 30)
-        iconBg:SetPoint("LEFT", r, "LEFT", 6, 0)
+        iconBg:SetSize(28, 28)
+        iconBg:SetPoint("LEFT", badge, "RIGHT", 8, 0)
         iconBg:SetColorTexture(0.45, 0.36, 0.22, 0.9)
 
         local ic = r:CreateTexture(nil, "ARTWORK")
-        ic:SetSize(28, 28)
+        ic:SetSize(26, 26)
         ic:SetPoint("CENTER", iconBg, "CENTER", 0, 0)
         ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
         r.icon = ic
 
         local nameTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         nameTxt:SetPoint("TOPLEFT", iconBg, "TOPRIGHT", 6, -1)
-        nameTxt:SetWidth(160)
+        nameTxt:SetPoint("RIGHT", r, "RIGHT", -498, 0)
         nameTxt:SetJustifyH("LEFT")
         nameTxt:SetWordWrap(false)
         r.nameTxt = nameTxt
 
-        local tagTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        tagTxt:SetPoint("BOTTOMLEFT", iconBg, "BOTTOMRIGHT", 6, 1)
-        tagTxt:SetWidth(160)
-        tagTxt:SetJustifyH("LEFT")
-        tagTxt:SetWordWrap(false)
-        r.tagTxt = tagTxt
+        local subTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        subTxt:SetPoint("BOTTOMLEFT", iconBg, "BOTTOMRIGHT", 6, 1)
+        subTxt:SetPoint("RIGHT", r, "RIGHT", -498, 0)
+        subTxt:SetJustifyH("LEFT")
+        subTxt:SetWordWrap(false)
+        r.subTxt = subTxt
 
-        local entryTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        entryTxt:SetPoint("TOPLEFT", r, "TOPLEFT", 210, -6)
-        entryTxt:SetWidth(126)
-        entryTxt:SetJustifyH("LEFT")
-        entryTxt:SetWordWrap(false)
-        r.entryTxt = entryTxt
+        -- 3. Qty / Gold (RIGHT-aligned)
+        local qtyTop = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        qtyTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -404, -5)
+        qtyTop:SetWidth(88)
+        qtyTop:SetJustifyH("RIGHT")
+        qtyTop:SetWordWrap(false)
+        r.qtyTop = qtyTop
 
-        local sizeTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        sizeTxt:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", 210, 6)
-        sizeTxt:SetWidth(126)
-        sizeTxt:SetJustifyH("LEFT")
-        sizeTxt:SetWordWrap(false)
-        r.sizeTxt = sizeTxt
+        local qtySub = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        qtySub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -404, 5)
+        qtySub:SetWidth(88)
+        qtySub:SetJustifyH("RIGHT")
+        qtySub:SetWordWrap(false)
+        r.qtySub = qtySub
 
-        local actTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        actTxt:SetPoint("TOPLEFT", r, "TOPLEFT", 342, -6)
-        actTxt:SetWidth(196)
-        actTxt:SetJustifyH("LEFT")
-        actTxt:SetWordWrap(false)
-        r.actTxt = actTxt
+        -- 4. Entry -> Exit Price Plan (LEFT-aligned, wide & clean)
+        local priceTop = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        priceTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -202, -5)
+        priceTop:SetWidth(190)
+        priceTop:SetJustifyH("LEFT")
+        priceTop:SetWordWrap(false)
+        r.priceTop = priceTop
 
-        local actSub = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        actSub:SetPoint("BOTTOMLEFT", r, "BOTTOMLEFT", 342, 6)
-        actSub:SetWidth(196)
-        actSub:SetJustifyH("LEFT")
-        actSub:SetWordWrap(false)
-        r.actSub = actSub
+        local priceSub = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        priceSub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -202, 5)
+        priceSub:SetWidth(190)
+        priceSub:SetJustifyH("LEFT")
+        priceSub:SetWordWrap(false)
+        r.priceSub = priceSub
 
-        local reasonTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        reasonTxt:SetPoint("TOPLEFT", r, "TOPLEFT", 544, -4)
-        reasonTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -68, 4)
-        reasonTxt:SetJustifyH("LEFT")
-        reasonTxt:SetJustifyV("MIDDLE")
-        reasonTxt:SetWordWrap(true)
-        reasonTxt:SetTextColor(0.84, 0.79, 0.70, 1)
-        r.reasonTxt = reasonTxt
+        -- 5. Margin % + Crisp 3-Word Signal (RIGHT-aligned)
+        local roiTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        roiTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -68, -5)
+        roiTxt:SetWidth(128)
+        roiTxt:SetJustifyH("RIGHT")
+        roiTxt:SetWordWrap(false)
+        r.roiTxt = roiTxt
 
-        local goBtn = NS.CreateButton(r, "Search", 56, 24, false)
+        local whyTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+        whyTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -68, 5)
+        whyTxt:SetWidth(128)
+        whyTxt:SetJustifyH("RIGHT")
+        whyTxt:SetWordWrap(false)
+        r.whyTxt = whyTxt
+
+        -- 6. 1-Click Search / Post Button
+        local goBtn = NS.CreateButton(r, "Search", 56, 22, false)
         goBtn:SetPoint("RIGHT", r, "RIGHT", -6, 0)
         r.goBtn = goBtn
 
@@ -375,12 +392,11 @@ function AdvisorUI.Create(parent, onOpenItem)
         local res = lastResult
         if not res then
             emptyTxt:Show()
-            emptyTxt:SetText("Click |cFF38D972What to Buy|r above to analyze the Auction House,\nyour bags/bank, and your available gold.")
+            emptyTxt:SetText("Click |cFF38D972What to Buy|r to scan the AH & rank your best plays.")
             for i = 1, #rows do rows[i]:Hide() end
             return
         end
 
-        -- Update view pill badges
         viewBtns.BUY:SetTextLabel((#res.buyRows > 0) and string.format("Buy (%d)", #res.buyRows) or "Buy List")
         if res.sellAlertCount and res.sellAlertCount > 0 then
             viewBtns.HOLDINGS:SetTextLabel(string.format("Holdings |cFFF55954(%d!)|r", res.sellAlertCount))
@@ -391,29 +407,35 @@ function AdvisorUI.Create(parent, onOpenItem)
         end
         viewBtns.QUICK:SetTextLabel((#res.quickRows > 0) and string.format("Quick (%d)", #res.quickRows) or "Quick")
 
-        -- Top Stance Banner
+        -- Crisp 1-line Verdict Strip
         if pendingScanRun then
-            stanceTitle:SetText("|cFFFFD100Running Fresh Full AH Scan...|r Playbook will auto-populate when complete.")
-            stanceSub:SetText("Evaluating craft costs, 3D/7D medians, order-book walls & your portfolio...")
+            verdictTxt:SetText("|cFFFFD100SCANNING|r")
+            summaryLeft:SetText("Running fresh Full AH Scan — playbook will refresh automatically...")
         elseif res.stance == "HOLD_CASH" then
-            stanceTitle:SetText("|cFFFFB84D" .. (res.stanceReason or "HOLD CASH") .. "|r")
-            stanceSub:SetText("Capital protection active: never forces marginal trades below your ROI/safety bar.")
+            verdictTxt:SetText("|cFFFFB84DHOLD CASH|r")
+            if (res.totalCash or 0) < 100000 then
+                summaryLeft:SetText("Low cash — save gold for AH deposits.")
+            else
+                summaryLeft:SetText(string.format("0 plays pass >=%d%% net ROI & safety checks.", minNetROI))
+            end
         else
-            stanceTitle:SetText("|cFF38D972" .. (res.stanceReason or "READY TO DEPLOY") .. "|r")
-            stanceSub:SetText(string.format(
-                "Commodities: %s  ·  Min Net ROI: %d%%  ·  Sell Alerts: %d  ·  Click row for Chart or Search/Post",
-                commoditiesOnly and "Only" or "All",
-                minNetROI,
-                res.sellAlertCount or 0
-            ))
+            verdictTxt:SetText("|cFF22EB70BUY PLAYS|r")
+            local alertStr = (res.sellAlertCount and res.sellAlertCount > 0)
+                and string.format("  ·  |cFFF55954%d Sell Alert(s)!|r", res.sellAlertCount)
+                or ""
+            summaryLeft:SetText(string.format("Deploy ~|cFF38D972%s|r across |cFFFFD100%d|r pick(s)%s", NS.FormatMoney(res.allocatedTotal or 0, true), #res.buyRows, alertStr))
         end
 
         local ageMin = math.floor(((res.scanAgeSec or 0) / 60) + 0.5)
-        local ageText = (ageMin <= 1) and "|cFF38D972Fresh|r" or ((ageMin <= 20) and (ageMin .. "m ago") or ("|cFFFFA030" .. ageMin .. "m old|r"))
-        kpiRight:SetText(string.format("Cash: %s  |  Budget: |cFF38D972%s|r", NS.FormatMoney(res.totalCash or 0, true), NS.FormatMoney(res.deployableCash or 0, true)))
-        kpiRightSub:SetText(string.format("Reserve: %s  ·  Scan: %s", NS.FormatMoney(res.reserveCash or 0, true), ageText))
+        local ageText = (ageMin <= 1) and "|cFF38D972Fresh|r" or ((ageMin <= 20) and (ageMin .. "m") or ("|cFFFFA030" .. ageMin .. "m|r"))
+        kpiRight:SetText(string.format(
+            "Cash %s  ·  Budget |cFF38D972%s|r  ·  Scan %s",
+            NS.FormatMoney(res.totalCash or 0, true),
+            NS.FormatMoney(res.deployableCash or 0, true),
+            ageText
+        ))
 
-        -- Build filtered display list
+        -- Filtered rows
         local list = {}
         if viewMode == "BUY" then
             for i = 1, #res.buyRows do table.insert(list, res.buyRows[i]) end
@@ -429,11 +451,11 @@ function AdvisorUI.Create(parent, onOpenItem)
         emptyTxt:SetShown(#list == 0)
         if #list == 0 then
             if viewMode == "HOLDINGS" then
-                emptyTxt:SetText("No active inventory positions tracked for this character filter.")
+                emptyTxt:SetText("No active inventory positions for this character.")
             elseif viewMode == "QUICK" then
-                emptyTxt:SetText("No clean instant wall-gap flips under your budget right now.\n\nTry |cFFFFD100Buy List|r for craft-cost & dip plays, or hold cash for better spreads.")
+                emptyTxt:SetText("No instant wall-gap flips right now — check |cFFFFD100Buy List|r or hold cash.")
             else
-                emptyTxt:SetText("|cFFFFB84DHOLD CASH|r\n\n" .. (res.stanceReason or "No items currently pass your >=25% net ROI and safety guardrails.") .. "\n\nTip: Check |cFFFFD100Holdings|r for sell/ladder alerts, or run a fresh Full AH Scan.")
+                emptyTxt:SetText("|cFFFFB84DHOLD CASH|r\n\nNo items meet your >= " .. tostring(minNetROI) .. "% ROI & safety filters right now.")
             end
         end
 
@@ -450,25 +472,46 @@ function AdvisorUI.Create(parent, onOpenItem)
             local bgC = ((i % 2) == 0) and NS.COLORS.BG_ROW_ALT or NS.COLORS.BG_ROW
             row.bg:SetColorTexture(bgC[1], bgC[2], bgC[3], bgC[4])
 
+            local st = BADGE_STYLES[d.tag] or BADGE_STYLES.HOLD
+            row.badgeFill:SetColorTexture(st.bg[1], st.bg[2], st.bg[3], st.bg[4])
+            row.badgeTop:SetColorTexture(st.border[1], st.border[2], st.border[3], st.border[4])
+            row.badgeBot:SetColorTexture(st.border[1], st.border[2], st.border[3], st.border[4])
+            row.badgeTxt:SetText(st.hex .. st.pill .. "|r")
+
             row.icon:SetTexture(d.icon or 134400)
             local qr, qg, qb = NS.Compat.GetQualityColor(d.quality)
             row.nameTxt:SetTextColor(qr, qg, qb, 1)
             row.nameTxt:SetText(d.name)
 
-            local st = TAG_STYLES[d.tag] or { label = d.tag or "PLAY", hex = "|cFFFFD100" }
-            local roiBadge = (d.netROI and d.netROI ~= 0) and ("  " .. NS.FormatSignedPct(d.netROI, 0)) or ""
-            row.tagTxt:SetText(st.hex .. "[" .. st.label .. "]|r" .. roiBadge)
-
             if d.kind == "HOLDING" then
-                row.entryTxt:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true))
-                row.sizeTxt:SetText(string.format("x%d  ·  AH %s", d.qty or 0, (d.livePrice and d.livePrice > 0) and NS.FormatMoney(d.livePrice, true) or "--"))
-                row.actTxt:SetText(st.hex .. (d.actionShort or "") .. "|r")
-                row.actSub:SetText(d.actionDetail or "")
+                row.subTxt:SetText(st.sub .. "  ·  x" .. tostring(d.qty or 0))
+                if d.tag == "SELL_NOW" then
+                    row.qtyTop:SetText("|cFFF55954Sell " .. tostring(d.listQty or d.qty or 0) .. "|r")
+                    row.qtySub:SetText((d.holdQty or 0) > 0 and ("Hold " .. tostring(d.holdQty)) or "Sell All")
+                    row.priceTop:SetText("|cFFF55954@ " .. NS.FormatMoney(d.exit1 or d.livePrice or 0, true) .. "|r")
+                    row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true))
+                elseif d.tag == "LADDER" then
+                    row.qtyTop:SetText("|cFF38D972List " .. tostring(d.listQty or 0) .. "|r")
+                    row.qtySub:SetText("Hold " .. tostring(d.holdQty or 0))
+                    local exitStr = (d.exit2 and d.exit2 > (d.exit1 or 0))
+                        and (NS.FormatMoney(d.exit1, true) .. " / " .. NS.FormatMoney(d.exit2, true))
+                        or NS.FormatMoney(d.exit1 or 0, true)
+                    row.priceTop:SetText("|cFF38D972" .. exitStr .. "|r")
+                    row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true) .. " · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                else
+                    row.qtyTop:SetText("|cFFC9B99Bx" .. tostring(d.qty or 0) .. "|r")
+                    row.qtySub:SetText("Hold")
+                    row.priceTop:SetText("BE " .. NS.FormatMoney(d.breakEven or 0, true))
+                    row.priceSub:SetText("Now " .. ((d.livePrice and d.livePrice > 0) and NS.FormatMoney(d.livePrice, true) or "--"))
+                end
+
+                row.roiTxt:SetText(NS.FormatSignedPct(d.netROI or 0, 0) .. " net")
+                row.whyTxt:SetText(d.shortWhy or "")
                 row.goBtn:SetTextLabel(d.tag == "SELL_NOW" and "|cFFF55954Post|r" or "Post")
                 row.goBtn:SetScript("OnClick", function()
                     if NS.Scanner and NS.Scanner.JumpToSellItemInAH then
                         NS.Scanner:JumpToSellItemInAH(d.itemID, {
-                            qty       = d.qty,
+                            qty       = d.listQty and d.listQty > 0 and d.listQty or d.qty,
                             avgCost   = d.entryPrice,
                             breakEven = d.breakEven,
                             mktPrice  = d.exit1 or d.livePrice,
@@ -476,10 +519,17 @@ function AdvisorUI.Create(parent, onOpenItem)
                     end
                 end)
             else
-                row.entryTxt:SetText("<= " .. NS.FormatMoney(d.entryPrice or 0, true))
-                row.sizeTxt:SetText(string.format("|cFFFFD100%du|r  (~%s)", d.suggestedQty or 0, NS.FormatMoney(d.suggestedBudget or 0, true)))
-                row.actTxt:SetText(st.hex .. (d.actionShort or "") .. "|r")
-                row.actSub:SetText(d.actionDetail or "")
+                row.subTxt:SetText(st.sub)
+                row.qtyTop:SetText("|cFFFFD100" .. tostring(d.suggestedQty or 0) .. "u|r")
+                row.qtySub:SetText("~" .. NS.FormatMoney(d.suggestedBudget or 0, true))
+                row.priceTop:SetText("<= " .. NS.FormatMoney(d.entryPrice or 0, true))
+                if d.tag == "QUICK_FLIP" then
+                    row.priceSub:SetText("|cFFFFD100Relist " .. NS.FormatMoney(d.exit1 or 0, true) .. "|r")
+                else
+                    row.priceSub:SetText("|cFF38D972Exit " .. NS.FormatMoney(d.exit1 or 0, true) .. " / " .. NS.FormatMoney(d.exit2 or d.exit1 or 0, true) .. "|r")
+                end
+                row.roiTxt:SetText("|cFF22EB70+" .. tostring(math.floor((d.netROI or 0) + 0.5)) .. "% net|r")
+                row.whyTxt:SetText(d.shortWhy or "")
                 row.goBtn:SetTextLabel("|cFF38D972Search|r")
                 row.goBtn:SetScript("OnClick", function()
                     if NS.Scanner and NS.Scanner.JumpToItemInAH then
@@ -490,8 +540,6 @@ function AdvisorUI.Create(parent, onOpenItem)
                     end
                 end)
             end
-
-            row.reasonTxt:SetText(d.reason or "")
 
             row:SetScript("OnClick", function()
                 if d.itemID and d.itemID > 0 and onOpenItem then
@@ -525,7 +573,7 @@ function AdvisorUI.Create(parent, onOpenItem)
             runBtn:SetTextLabel("What to Buy")
             self:RunAnalysis()
             if lastResult then
-                NS.Print("Advisor Playbook updated: " .. (lastResult.stanceReason or "Ready"))
+                NS.Print("Advisor updated: " .. (lastResult.stanceReason or "Ready"))
             end
         elseif self:IsShown() then
             self:RunAnalysis()
@@ -543,7 +591,6 @@ function AdvisorUI.Create(parent, onOpenItem)
     end
 
     runBtn:SetScript("OnClick", function()
-        -- If at the Auction House and Full Scan is off cooldown, auto-run a fresh Full Scan first!
         if NS.Scanner and NS.Scanner.CanFullScan and NS.Scanner:CanFullScan() then
             pendingScanRun = true
             runBtn:SetTextLabel("Scanning...")
