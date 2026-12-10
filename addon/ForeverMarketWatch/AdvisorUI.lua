@@ -235,9 +235,9 @@ function AdvisorUI.Create(parent, onOpenItem)
 
     MakeHdrLabel("Action",       "CENTER", "LEFT",  "LEFT",    8,   56)
     MakeHdrLabel("Item",         "LEFT",   "LEFT",  "LEFT",   74,  184)
-    MakeHdrLabel("Qty / Gold",   "RIGHT",  "RIGHT", "RIGHT", -404,  88)
-    MakeHdrLabel("Entry -> Exit","LEFT",   "RIGHT", "RIGHT", -202, 190)
-    MakeHdrLabel("Margin / Why", "RIGHT",  "RIGHT", "RIGHT",  -68, 128)
+    MakeHdrLabel("Qty / Gold",   "RIGHT",  "RIGHT", "RIGHT", -428,  88)
+    MakeHdrLabel("Entry -> Exit","LEFT",   "RIGHT", "RIGHT", -226, 190)
+    MakeHdrLabel("Margin / Why", "RIGHT",  "RIGHT", "RIGHT",  -68, 152)
 
     local scroll = CreateFrame("ScrollFrame", "ForeverMarketWatchAdvisorScroll", tablePanel, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
@@ -312,28 +312,28 @@ function AdvisorUI.Create(parent, onOpenItem)
 
         local nameTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         nameTxt:SetPoint("TOPLEFT", iconBg, "TOPRIGHT", 6, -1)
-        nameTxt:SetPoint("RIGHT", r, "RIGHT", -498, 0)
+        nameTxt:SetPoint("RIGHT", r, "RIGHT", -522, 0)
         nameTxt:SetJustifyH("LEFT")
         nameTxt:SetWordWrap(false)
         r.nameTxt = nameTxt
 
         local subTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         subTxt:SetPoint("BOTTOMLEFT", iconBg, "BOTTOMRIGHT", 6, 1)
-        subTxt:SetPoint("RIGHT", r, "RIGHT", -498, 0)
+        subTxt:SetPoint("RIGHT", r, "RIGHT", -522, 0)
         subTxt:SetJustifyH("LEFT")
         subTxt:SetWordWrap(false)
         r.subTxt = subTxt
 
         -- 3. Qty / Gold (RIGHT-aligned)
         local qtyTop = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        qtyTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -404, -5)
+        qtyTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -428, -5)
         qtyTop:SetWidth(88)
         qtyTop:SetJustifyH("RIGHT")
         qtyTop:SetWordWrap(false)
         r.qtyTop = qtyTop
 
         local qtySub = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        qtySub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -404, 5)
+        qtySub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -428, 5)
         qtySub:SetWidth(88)
         qtySub:SetJustifyH("RIGHT")
         qtySub:SetWordWrap(false)
@@ -341,30 +341,30 @@ function AdvisorUI.Create(parent, onOpenItem)
 
         -- 4. Entry -> Exit Price Plan (LEFT-aligned, wide & clean)
         local priceTop = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        priceTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -202, -5)
+        priceTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -226, -5)
         priceTop:SetWidth(190)
         priceTop:SetJustifyH("LEFT")
         priceTop:SetWordWrap(false)
         r.priceTop = priceTop
 
         local priceSub = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        priceSub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -202, 5)
+        priceSub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -226, 5)
         priceSub:SetWidth(190)
         priceSub:SetJustifyH("LEFT")
         priceSub:SetWordWrap(false)
         r.priceSub = priceSub
 
-        -- 5. Margin % + Crisp 3-Word Signal (RIGHT-aligned)
+        -- 5. Margin % + Crisp 3-Word Signal (RIGHT-aligned, wide so nothing clips)
         local roiTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         roiTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -68, -5)
-        roiTxt:SetWidth(128)
+        roiTxt:SetWidth(152)
         roiTxt:SetJustifyH("RIGHT")
         roiTxt:SetWordWrap(false)
         r.roiTxt = roiTxt
 
         local whyTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         whyTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -68, 5)
-        whyTxt:SetWidth(128)
+        whyTxt:SetWidth(152)
         whyTxt:SetJustifyH("RIGHT")
         whyTxt:SetWordWrap(false)
         r.whyTxt = whyTxt

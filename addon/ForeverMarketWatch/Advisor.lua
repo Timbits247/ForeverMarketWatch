@@ -40,6 +40,17 @@ local NON_COMMODITY_PREFIXES = {
     "^eight of ",
 }
 
+-- World-drop / leveling-spam consumables whose AH supply comes almost entirely from dungeon/mob drops
+-- or Alchemy skill-ups, so they permanently trade far below herb craft cost and should never trigger CRAFT_ARB.
+local WORLD_DROP_CRAFT_EXCLUDED = {
+    [1710] = true, -- Greater Healing Potion
+    [3928] = true, -- Superior Healing Potion
+    [6149] = true, -- Greater Mana Potion
+    [3827] = true, -- Mana Potion
+    [929]  = true, -- Healing Potion
+    [6373] = true, -- Elixir of Fire Power (low-level 4s-5s skill-up/spam pot)
+}
+
 local DEFAULT_MIN_CASH_FLOOR = 50000  -- 5g hard deposit reserve floor
 local DEFAULT_MIN_TOTAL_CASH = 100000 -- 10g minimum total cash before recommending new buys
 local DEFAULT_MIN_DEPLOYABLE = 30000  -- 3g minimum deployable cash after reserve
@@ -594,27 +605,32 @@ function Advisor:Analyze(opts)
     end
 
     if canBuy then
-        -- Strategy A: Craft-Cost Arbitrage (Finished consumables trading >= minNetROI below craft cost)
+        -- Strategy A: Craft-Cost Arbitrage (Finished raid consumables trading >= minNetROI below craft cost)
         if NS.Arbitrage and type(NS.Arbitrage.RECIPES) == "table" then
             for i = 1, #NS.Arbitrage.RECIPES do
                 local rec = NS.Arbitrage.RECIPES[i]
                 local id = rec.productID
                 local hist = market.history and market.history[id]
                 local st = GetStats(id)
-                if st and st.realFloor >= 300 and st.qty >= 15 and (maxScanTs - st.lastScan) <= 86400 then
+                -- Exclude world-drop leveling pots & require real >= 10s unit value (no 4s stack-bloat clutter!)
+                if (not WORLD_DROP_CRAFT_EXCLUDED[id]) and st and st.realFloor >= 1000 and st.qty >= 15 and (maxScanTs - st.lastScan) <= 86400 then
                     local craftCost, topMat = Advisor.ComputeRecipeCraftCost(id, market, maxScanTs, statsCache)
-                    if craftCost and craftCost > st.realFloor then
+                    -- Mathematical world-drop guard: if 7D median has NEVER even traded within 35% of craft cost,
+                    -- supply is mob-dropped / skill-up spam and will NOT converge to craft cost!
+                    local realisticFloor = (not st.med7 or st.med7 <= 0) or (st.med7 >= craftCost * 0.35)
+                    if craftCost and craftCost > st.realFloor and realisticFloor then
                         local netToCraft = (((craftCost * (1 - cutRate)) - st.realFloor) / st.realFloor) * 100
                         if netToCraft >= minNetROI then
                             local name, icon, quality = ResolveItemMeta(id, hist, nil)
                             local entryMax = math.floor((st.realFloor * 1.04) + 0.5)
-                            local exit1 = math.floor(st.realFloor + ((craftCost - st.realFloor) * 0.58) + 0.5)
-                            local exit2 = math.floor((craftCost * 0.95) + 0.5)
+                            local realisticCap = math.max(st.realFloor * 2.0, (st.med7 or st.realFloor) * 2.1)
+                            local exit2 = math.floor(math.min(craftCost * 0.95, realisticCap) + 0.5)
+                            local exit1 = math.floor(st.realFloor + ((exit2 - st.realFloor) * 0.58) + 0.5)
                             local supBonus = (st.d24q and st.d24q <= -20) and 15 or 0
                             local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
                             local matStr = topMat and (" (" .. topMat .. " spiked)") or ""
-                            local score = 120 + math.min(90, netToCraft) + supBonus
-                            local shortSup = (st.d24q and st.d24q <= -15) and string.format(" · Qty %d%%", math.floor(st.d24q + 0.5)) or ""
+                            local score = 120 + math.min(75, netToCraft) + supBonus
+                            local shortSup = (st.d24q and st.d24q <= -15) and string.format(" · %d%%", math.floor(st.d24q + 0.5)) or ""
                             RegisterCandidate({
                                 kind         = "BUY",
                                 tag          = "CRAFT_ARB",
