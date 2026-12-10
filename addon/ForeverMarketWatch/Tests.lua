@@ -301,9 +301,16 @@ function NS.RunSelfTests()
     AssertEq("Alert SELL", NS.Analytics.EvaluateAlert(41000, 25000, 40000), "SELL")
     AssertEq("Alert NONE", NS.Analytics.EvaluateAlert(32000, 25000, 40000), "NONE")
 
-    -- 6. Intraday -> Daily Compaction
+    -- 6. Intraday -> Daily Compaction (anchor both samples to midday so +1h never crosses midnight!)
     local baseNow = (time and time()) or 1795392000
-    local oldTs1 = baseNow - (10 * 86400)
+    local anchorMidday = baseNow - (10 * 86400)
+    if date then
+        local d = date("*t", anchorMidday)
+        if type(d) == "table" and d.hour and d.min and d.sec then
+            anchorMidday = anchorMidday - ((d.hour * 3600) + (d.min * 60) + d.sec) + (12 * 3600)
+        end
+    end
+    local oldTs1 = anchorMidday
     local oldTs2 = oldTs1 + 3600
     local recentTs = baseNow - 3600
     local testHist = {
