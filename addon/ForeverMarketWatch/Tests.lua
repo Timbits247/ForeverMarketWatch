@@ -997,15 +997,58 @@ function NS.RunSelfTests()
         AssertTrue("Holdings Advisor flagged blow-off Elixir of the Sages as SELL_NOW", foundSellNow)
         AssertTrue("Holdings Advisor flagged dipped Essence of Fire as HOLD", foundHold)
 
-        -- Guardrail test 1: Low cash (<10g) -> HOLD_CASH
+        -- Guardrail test 1: Low cash (<10g) -> HOLD_CASH (0 buys allocated, reference watchBuyRows populated)
         local lowCashRes = NS.Advisor:Analyze({ marketOverride = mockAdvMkt, cashOverride = 80000, nowOverride = baseNow })
         AssertEq("Low cash (8g) triggers HOLD_CASH stance", lowCashRes.stance, "HOLD_CASH")
         AssertEq("Low cash returns 0 buy picks", #lowCashRes.buyRows, 0)
+        AssertTrue("Low cash still populates reference watchBuyRows", #(lowCashRes.watchBuyRows or {}) >= 1)
 
         -- Guardrail test 2: High cash (200g) but no setups pass 95% ROI -> HOLD_CASH
         local strictRes = NS.Advisor:Analyze({ marketOverride = mockAdvMkt, cashOverride = 2000000, nowOverride = baseNow, minNetROI = 95 })
         AssertEq("No passing setups triggers HOLD_CASH stance", strictRes.stance, "HOLD_CASH")
         AssertEq("No passing setups returns 0 buy picks", #strictRes.buyRows, 0)
+
+        -- v2.9.6 test: AH-aware Holdings (ON AH -> LISTED) + Raw Raid Mat Ladder (Essence of Water) + Target ROI
+        mockAdvMkt.history[7080] = {
+            name = "Essence of Water", lastScan = baseNow,
+            intraday = MakePts(20, 55000, 37300, 300, 260),
+        }
+        mockAdvMkt.investments[9179] = { name = "Elixir of Greater Intellect", qty = 134, avgCost = 3853, totalCost = 516302, holder = "Investor" }
+        mockAdvMkt.investments[7080] = { name = "Essence of Water", qty = 7, avgCost = 32800, totalCost = 229600, holder = "Investor" }
+        mockAdvMkt.charInventory = {
+            Investor = {
+                bag = { [9179] = 67, [7080] = 7, [7078] = 10, [13447] = 30 },
+                bank = {},
+                mail = {},
+                updatedAt = baseNow,
+            },
+        }
+        mockAdvMkt.ownedAuctions = {
+            Investor = {
+                updatedAt = baseNow,
+                list = { { itemID = 9179, qty = 67, unitPrice = 5000 } },
+            },
+        }
+        local v296Res = NS.Advisor:Analyze({
+            marketOverride = mockAdvMkt,
+            cashOverride   = 1500000,
+            charFilter     = "Investor",
+            nowOverride    = baseNow,
+        })
+        local intListed, intTargetPos, waterLadder = false, false, false
+        for i = 1, #v296Res.holdingRows do
+            local h = v296Res.holdingRows[i]
+            if h.itemID == 9179 and h.tag == "LISTED" then
+                intListed = true
+                if h.targetROI1 and h.targetROI1 > 0 then intTargetPos = true end
+            end
+            if h.itemID == 7080 and h.tag == "LADDER" and (h.listQty or 0) >= 3 then
+                waterLadder = true
+            end
+        end
+        AssertTrue("AH-aware Holdings marks already-laddered Greater Intellect as LISTED (ON AH)", intListed)
+        AssertTrue("LADDER/LISTED computes positive target exit ROI (not red spot P&L)", intTargetPos)
+        AssertTrue("Unlisted Essence of Water triggers raw raid-mat LADDER recommendation", waterLadder)
 
         -- Copyable AI Brief contains stance & picks
         local briefText = NS.Advisor:BuildCopyableBrief(advRes)

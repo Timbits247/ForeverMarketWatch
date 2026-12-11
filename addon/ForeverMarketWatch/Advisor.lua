@@ -62,6 +62,95 @@ local WORLD_DROP_CRAFT_EXCLUDED = {
     [929]   = true, -- Healing Potion
     [6373]  = true, -- Elixir of Fire Power (low-level 4s-6s skill-up spam)
     [12360] = true, -- Arcanite Bar (2-day Transmute CD, not herb arb)
+    [4592]  = true, -- Longjaw Mud Snapper (low-level food)
+    [18045] = true, -- Tender Wolf Steak (low-demand stamina food)
+    [8949]  = true, -- Elixir of Agility (leveling)
+    [3825]  = true, -- Elixir of Fortitude (leveling)
+}
+
+-- Tier-1 Endgame Raid Staples (Consumables, Essences, Herbs, Enchants & Raid Mats)
+-- Used to prioritize high-velocity raid commodities over fringe/leveling trade goods
+-- AND to enable low-deposit 24h ladder recommendations on raw raid mats (e.g. Essence of Water).
+local RAID_CORE_IDS = {
+    -- Endgame Raid Potions, Elixirs, Flasks, Food & Oils
+    [13446] = true, -- Major Healing Potion
+    [13444] = true, -- Major Mana Potion
+    [3387]  = true, -- Limited Invulnerability Potion
+    [9030]  = true, -- Restorative Potion
+    [13455] = true, -- Greater Stoneshield Potion
+    [13445] = true, -- Elixir of Greater Defense / Superior Defense
+    [13447] = true, -- Elixir of the Sages
+    [13452] = true, -- Elixir of the Mongoose
+    [13453] = true, -- Elixir of Brute Force
+    [13454] = true, -- Greater Arcane Elixir
+    [9179]  = true, -- Elixir of Greater Intellect
+    [9187]  = true, -- Elixir of Greater Agility
+    [9264]  = true, -- Elixir of Shadow Power
+    [17708] = true, -- Elixir of Frost Power
+    [13442] = true, -- Mighty Rage Potion
+    [13457] = true, -- Greater Fire Protection Potion
+    [13458] = true, -- Greater Nature Protection Potion
+    [13459] = true, -- Greater Shadow Protection Potion
+    [13456] = true, -- Greater Frost Protection Potion
+    [20007] = true, -- Mageblood Potion
+    [20004] = true, -- Major Troll's Blood Potion
+    [13510] = true, -- Flask of the Titans
+    [13511] = true, -- Flask of Distilled Wisdom
+    [13512] = true, -- Flask of Supreme Power
+    [18254] = true, -- Runn Tum Tuber Surprise
+    [13928] = true, -- Grilled Squid
+    [13931] = true, -- Nightfin Soup
+    [20452] = true, -- Smoked Desert Dumplings
+    [20748] = true, -- Brilliant Mana Oil
+    [20749] = true, -- Brilliant Wizard Oil
+    [5634]  = true, -- Free Action Potion
+    [20008] = true, -- Living Action Potion
+    [9088]  = true, -- Gift of Arthas
+    [9155]  = true, -- Arcane Elixir
+    [9224]  = true, -- Elixir of Demonslaying
+    -- Endgame Essences & Elementals
+    [7080]  = true, -- Essence of Water
+    [7082]  = true, -- Essence of Air
+    [7076]  = true, -- Essence of Earth
+    [7078]  = true, -- Essence of Fire
+    [12808] = true, -- Essence of Undeath
+    [12803] = true, -- Living Essence
+    [7068]  = true, -- Elemental Fire
+    [7067]  = true, -- Elemental Earth
+    [7070]  = true, -- Elemental Water
+    [7069]  = true, -- Elemental Air
+    [7077]  = true, -- Heart of Fire
+    [7079]  = true, -- Globe of Water
+    -- Endgame Raid Herbs & Oils
+    [13463] = true, -- Dreamfoil
+    [13466] = true, -- Plaguebloom
+    [13465] = true, -- Mountain Silversage
+    [13464] = true, -- Golden Sansam
+    [13467] = true, -- Icecap
+    [13468] = true, -- Black Lotus
+    [8846]  = true, -- Gromsblood
+    [8845]  = true, -- Ghost Mushroom
+    [8839]  = true, -- Blindweed
+    [8838]  = true, -- Sungrass
+    [13423] = true, -- Stonescale Oil
+    [13422] = true, -- Stonescale Eel
+    [3358]  = true, -- Khadgar's Whisker
+    [3821]  = true, -- Goldthorn
+    -- Endgame Enchanting, Gems, Cooking Mats & Raid Bars
+    [12811] = true, -- Righteous Orb
+    [14344] = true, -- Large Brilliant Shard
+    [16203] = true, -- Greater Eternal Essence
+    [16202] = true, -- Lesser Eternal Essence
+    [12363] = true, -- Arcane Crystal
+    [12361] = true, -- Blue Sapphire
+    [12364] = true, -- Huge Emerald
+    [12799] = true, -- Large Opal
+    [12800] = true, -- Azerothian Diamond
+    [11370] = true, -- Dark Iron Ore
+    [11371] = true, -- Dark Iron Bar
+    [18255] = true, -- Runn Tum Tuber
+    [13755] = true, -- Winter Squid
+    [13759] = true, -- Raw Nightfin Snapper
 }
 
 local DEFAULT_MIN_CASH_FLOOR = 50000  -- 5g hard deposit reserve floor
@@ -433,6 +522,7 @@ function Advisor:Analyze(opts)
 
     -- Cash & capital-preservation budget math
     local totalCash = GetAvailableCash(market, cashScope, opts.cashOverride)
+    local allAltsCash = (cashScope == "ALL") and totalCash or GetAvailableCash(market, "ALL", opts.cashOverride)
     local reserveCash = math.max(DEFAULT_MIN_CASH_FLOOR, math.floor((totalCash * (reservePct / 100)) + 0.5))
     if reserveCash > totalCash then reserveCash = totalCash end
     local deployableCash = math.max(0, totalCash - reserveCash)
@@ -484,16 +574,25 @@ function Advisor:Analyze(opts)
         local phys = (NS.DB and NS.DB.GetPhysicalItemBreakdown)
             and NS.DB:GetPhysicalItemBreakdown(itemID, charFilter, opts.marketOverride)
             or nil
-        local realQty = (phys and not phys.hasUnseenAlt and phys.total > 0) and phys.total or (inv.qty or 0)
+        local hasPhys = (phys and not phys.hasUnseenAlt and phys.total > 0)
+        local realQty = hasPhys and phys.total or (inv.qty or 0)
+        local ahQty = (phys and phys.ah) or 0
+        local unlistedQty = hasPhys and ((phys.bag or 0) + (phys.bank or 0)) or math.max(0, realQty - ahQty)
         local avgCost = inv.avgCost or 0
         local breakEven = (avgCost > 0) and math.ceil(avgCost / (1 - cutRate)) or 0
         local livePrice = (st and st.realFloor and st.realFloor > 0) and st.realFloor or 0
         local netPnLPct = (avgCost > 0 and livePrice > 0) and ((((livePrice * (1 - cutRate)) - avgCost) / avgCost) * 100) or nil
         local craftCost = Advisor.ComputeRecipeCraftCost(itemID, market, maxScanTs, statsCache)
+        local isRaidCore = (RAID_CORE_IDS[itemID] == true)
 
         local tag, actionShort, actionDetail, reason, shortWhy, priority
         local exit1, exit2 = 0, 0
         local listQty, holdQty = 0, realQty
+        local targetROI1, targetROI2 = nil, nil
+
+        local rawMatLadderReady = isRaidCore and (not craftCost)
+            and netPnLPct and netPnLPct >= 0
+            and st and st.med7 and st.med7 >= math.floor(math.max(livePrice, breakEven) * 1.18 + 0.5)
 
         if livePrice <= 0 then
             tag = "HOLD"
@@ -513,7 +612,6 @@ function Advisor:Analyze(opts)
             reason = string.format("Blow-off top: %.1fx craft cost (%s) — sell before crafters undercut!", livePrice / craftCost, NS.FormatMoney(craftCost, true))
             shortWhy = string.format("%.1fx Craft (%s)", livePrice / craftCost, NS.FormatMoney(craftCost, true))
             priority = 100
-            sellAlertCount = sellAlertCount + 1
         elseif netPnLPct and netPnLPct >= 55 and ((st.d24q and st.d24q >= 100) or (st.med7 > 0 and livePrice >= st.med7 * 1.35)) then
             tag = "SELL_NOW"
             exit1 = math.max(1, livePrice - 1)
@@ -525,20 +623,23 @@ function Advisor:Analyze(opts)
             reason = string.format("Up %s net above avg buy (%s)%s — take profits into strength.", NS.FormatSignedPct(netPnLPct, 1), NS.FormatMoney(avgCost, true), supNote)
             shortWhy = (st.d24q and st.d24q >= 100) and string.format("Spike · Qty +%d%%", math.floor(st.d24q + 0.5)) or "Take Profit Spike"
             priority = 95
-            sellAlertCount = sellAlertCount + 1
-        elseif (netPnLPct and netPnLPct >= 15) or (craftCost and craftCost > 0 and livePrice < craftCost * 0.85) then
-            -- Profitable OR undervalued craftable: recommend a 2-tier 24h ladder + hold core
+        elseif (netPnLPct and netPnLPct >= 15) or (craftCost and craftCost > 0 and livePrice < craftCost * 0.85) or rawMatLadderReady then
+            -- Profitable, undervalued craftable, OR high-velocity raw raid mat (e.g. Essence of Water):
+            -- recommend a 2-tier 24h target ladder + hold core
             tag = "LADDER"
             local anchorHigh = math.max(livePrice, breakEven)
             if craftCost and craftCost > anchorHigh then
-                exit1 = math.floor(livePrice + ((craftCost - livePrice) * 0.60) + 0.5)
-                exit2 = math.floor((craftCost * 0.96) + 0.5)
+                exit1 = math.max(breakEven + 1, math.floor(livePrice + ((craftCost - livePrice) * 0.60) + 0.5))
+                exit2 = math.max(exit1 + 1, math.floor((craftCost * 0.96) + 0.5))
+            elseif rawMatLadderReady then
+                exit1 = math.max(breakEven + 1, math.floor((anchorHigh * 1.18) + 0.5))
+                exit2 = math.max(exit1 + 1, math.floor(math.max(st.med7 * 0.88, exit1 * 1.12) + 0.5))
             else
                 local refHigh = math.max(st.med7 or 0, st.med3 or 0, math.floor(livePrice * 1.25))
                 exit1 = math.max(breakEven + 1, math.floor(math.max(livePrice * 1.12, refHigh * 0.95) + 0.5))
                 exit2 = math.max(exit1 + 1, math.floor(exit1 * 1.16 + 0.5))
             end
-            if st.nextPrice and st.nextPrice > breakEven and st.nextPrice < exit1 then
+            if st.nextPrice and st.nextPrice > breakEven and st.nextPrice < exit1 and st.nextPrice >= math.floor(breakEven * 1.08) then
                 exit1 = math.max(breakEven + 1, st.nextPrice - 1)
             end
             listQty = math.max(1, math.floor(realQty * 0.50))
@@ -555,11 +656,14 @@ function Advisor:Analyze(opts)
             if craftCost and craftCost > livePrice * 1.15 then
                 reason = string.format("Still below craft cost (%s) — ladder 50%% at target exits & hold core.", NS.FormatMoney(craftCost, true))
                 shortWhy = "Below Craft " .. NS.FormatMoney(craftCost, true)
+            elseif rawMatLadderReady then
+                reason = string.format("Low-deposit raid mat below 7D Med (%s) — ladder 50%% on 24h & hold core.", NS.FormatMoney(st.med7, true))
+                shortWhy = "7D Med " .. NS.FormatMoney(st.med7, true) .. " · 24h"
             else
                 reason = string.format("In profit (%s net) — ladder 24h target exits without undercutting floor.", NS.FormatSignedPct(netPnLPct or 0, 1))
                 shortWhy = "In Profit · 24h Ladder"
             end
-            priority = 70
+            priority = 76
         else
             tag = "HOLD"
             local reboundTarget = math.max(breakEven, (st.med7 and st.med7 > 0) and st.med7 or breakEven)
@@ -570,12 +674,56 @@ function Advisor:Analyze(opts)
             actionDetail = "Target rebound: " .. NS.FormatMoney(reboundTarget, true)
             if netPnLPct and netPnLPct < 0 then
                 reason = string.format("Temporarily %s below break-even (%s) — don't panic sell into dip.", NS.FormatSignedPct(netPnLPct, 1), NS.FormatMoney(breakEven, true))
-                shortWhy = "Dip · Wait Rebound"
+                shortWhy = (ahQty > 0) and "On AH · Wait Rebound" or "Dip · Wait Rebound"
             else
                 reason = string.format("Near entry (%s avg) — wait for %s+ to clear 5%% AH cut cleanly.", NS.FormatMoney(avgCost, true), NS.FormatMoney(reboundTarget, true))
-                shortWhy = "Near Entry · Wait"
+                shortWhy = (ahQty > 0) and "On AH · Wait Target" or "Near Entry · Wait"
             end
             priority = 40
+        end
+
+        -- Compute target ladder ROI (so LADDER/LISTED rows show real target profit, not red spot noise!)
+        if avgCost > 0 and exit1 > 0 then
+            targetROI1 = (((exit1 * (1 - cutRate)) - avgCost) / avgCost) * 100
+            if exit2 and exit2 > exit1 then
+                targetROI2 = (((exit2 * (1 - cutRate)) - avgCost) / avgCost) * 100
+            end
+        end
+
+        -- AH-Awareness: reconcile recommended listQty against units ALREADY active on the AH!
+        if tag == "SELL_NOW" or tag == "LADDER" then
+            if ahQty >= listQty or (ahQty > 0 and unlistedQty == 0) then
+                -- Target tranche is already listed on the AH — mark as ON AH (Done) so unlisted items float to top!
+                tag = "LISTED"
+                priority = 55
+                listQty = ahQty
+                holdQty = unlistedQty
+                if craftCost and craftCost > livePrice * 1.15 then
+                    shortWhy = "On AH · Craft " .. NS.FormatMoney(craftCost, true)
+                else
+                    shortWhy = "On AH · Don't Cancel"
+                end
+                actionShort = string.format("ON AH (%d) · Target %s", ahQty, NS.FormatMoney(exit1, true))
+                reason = string.format("Already have %d listed on AH (holding %d in bags) — let target ladder cook.", ahQty, unlistedQty)
+            elseif ahQty > 0 then
+                -- Partially listed: only tell user how many MORE to post from bags
+                local moreToList = math.min(unlistedQty, math.max(1, listQty - ahQty))
+                listQty = moreToList
+                holdQty = math.max(0, unlistedQty - moreToList)
+                if tag == "SELL_NOW" then
+                    sellAlertCount = sellAlertCount + 1
+                else
+                    shortWhy = string.format("AH %d · List +%d more", ahQty, moreToList)
+                end
+            else
+                -- Nothing listed yet — full actionable call!
+                listQty = math.min(unlistedQty > 0 and unlistedQty or listQty, listQty)
+                if tag == "SELL_NOW" then
+                    sellAlertCount = sellAlertCount + 1
+                elseif rawMatLadderReady then
+                    priority = 80
+                end
+            end
         end
 
         table.insert(holdingRows, {
@@ -586,6 +734,8 @@ function Advisor:Analyze(opts)
             icon         = icon,
             quality      = quality,
             qty          = realQty,
+            ahQty        = ahQty,
+            unlistedQty  = unlistedQty,
             listQty      = listQty,
             holdQty      = holdQty,
             entryPrice   = avgCost,
@@ -594,6 +744,8 @@ function Advisor:Analyze(opts)
             exit1        = exit1,
             exit2        = exit2,
             netROI       = netPnLPct or 0,
+            targetROI1   = targetROI1,
+            targetROI2   = targetROI2,
             actionShort  = actionShort,
             actionDetail = actionDetail,
             reason       = reason,
@@ -618,7 +770,10 @@ function Advisor:Analyze(opts)
         end
     end
 
-    if canBuy then
+    local scanCandidates = true -- Always rank market setups (even in low-cash Watch Mode so user can decide whether to mail alt gold!)
+    local evalDeployable = canBuy and deployableCash or 400000 -- 40g reference ticket when browsing under low cash
+
+    if scanCandidates then
         -- Strategy A: Craft-Cost Arbitrage (Finished raid consumables trading >= minNetROI below craft cost)
         if NS.Arbitrage and type(NS.Arbitrage.RECIPES) == "table" then
             for i = 1, #NS.Arbitrage.RECIPES do
@@ -627,8 +782,10 @@ function Advisor:Analyze(opts)
                 local eligibleProf = CRAFT_ARB_PROFESSIONS[rec.profession] or CRAFT_ARB_EXTRA_IDS[id]
                 local hist = market.history and market.history[id]
                 local st = eligibleProf and GetStats(id) or nil
+                local isRaidCore = (RAID_CORE_IDS[id] == true)
                 -- Exclude world-drop leveling pots & require real >= 10s unit value (no 4s stack-bloat clutter!)
-                if eligibleProf and (not WORLD_DROP_CRAFT_EXCLUDED[id]) and st and st.realFloor >= 1000 and st.qty >= 15 and (maxScanTs - st.lastScan) <= 86400 then
+                -- Non-raid-core recipes need strong depth (>= 50u) so obscure crafts never crowd out raid staples.
+                if eligibleProf and (not WORLD_DROP_CRAFT_EXCLUDED[id]) and st and st.realFloor >= 1000 and st.qty >= (isRaidCore and 15 or 50) and (maxScanTs - st.lastScan) <= 86400 then
                     local craftCost, topMat = Advisor.ComputeRecipeCraftCost(id, market, maxScanTs, statsCache)
                     -- Mathematical world-drop guard: if 7D median has NEVER even traded within 35% of craft cost,
                     -- supply is mob-dropped / skill-up spam and will NOT converge to craft cost!
@@ -641,11 +798,15 @@ function Advisor:Analyze(opts)
                             local realisticCap = math.max(st.realFloor * 2.0, (st.med7 or st.realFloor) * 2.1)
                             local exit2 = math.floor(math.min(craftCost * 0.95, realisticCap) + 0.5)
                             local exit1 = math.floor(st.realFloor + ((exit2 - st.realFloor) * 0.58) + 0.5)
-                            local supBonus = (st.d24q and st.d24q <= -20) and 15 or 0
+                            local raidBonus = isRaidCore and 35 or 0
+                            local thinBookBonus = (st.qty <= 600) and 22 or ((st.qty >= 2500 and (not st.d24q or st.d24q > -15)) and -20 or 0)
+                            local supBonus = (st.d24q and st.d24q <= -20) and 22 or ((st.d24q and st.d24q >= 40) and -15 or 0)
                             local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
                             local matStr = topMat and (" (" .. topMat .. " spiked)") or ""
-                            local score = 120 + math.min(75, netToCraft) + supBonus
-                            local shortSup = (st.d24q and st.d24q <= -15) and string.format(" · %d%%", math.floor(st.d24q + 0.5)) or ""
+                            local score = 105 + raidBonus + math.min(65, netToCraft) + thinBookBonus + supBonus
+                            local shortSup = (st.d24q and st.d24q <= -15)
+                                and string.format(" · %d%% qty", math.floor(st.d24q + 0.5))
+                                or ((st.qty <= 600) and " · Thin" or "")
                             RegisterCandidate({
                                 kind         = "BUY",
                                 tag          = "CRAFT_ARB",
@@ -693,6 +854,7 @@ function Advisor:Analyze(opts)
                         if st and st.realFloor >= 800 and st.qty >= 15 and st.ptsCount >= 15 and (maxScanTs - st.lastScan) <= 7200 then
                             local name, icon, quality, maxStack = ResolveItemMeta(itemID, hist, nil, false)
                             if (not commoditiesOnly) or Advisor.IsPureCommodity(itemID, name, maxStack, st.qty) then
+                        local isRaidCore = (RAID_CORE_IDS[itemID] == true)
                         -- Strategy B: Mean-Reversion Dip Buy (with Falling-Knife, Supply-Flood & Overpriced-Craft guards!)
                         if st.realFloor >= 1500 and st.qty >= 20 and st.med7 > 0 and st.med3 > 0 then
                             local notFallingKnife = (st.med3 / st.med7) >= 0.65
@@ -707,13 +869,14 @@ function Advisor:Analyze(opts)
                                     local exit1 = math.floor((st.med3 * 0.92) + 0.5)
                                     local exit2 = math.floor((math.max(st.med3, st.med7) * 0.98) + 0.5)
                                     if exit2 <= exit1 then exit2 = math.floor((exit1 * 1.12) + 0.5) end
-                                    local shockBonus = (st.d24q and st.d24q <= -25) and 20 or 0
-                                    local catalogBonus = (GetKnownCommodityIDs()[itemID]) and 35 or 0
+                                    local shockBonus = (st.d24q and st.d24q <= -20) and 24 or ((st.d24q and st.d24q >= 50) and -25 or 0)
+                                    local raidBonus = isRaidCore and 48 or ((GetKnownCommodityIDs()[itemID]) and 20 or 0)
+                                    local thinBookBonus = (st.qty <= 500) and 18 or ((st.qty >= 2500 and (not st.d24q or st.d24q > -15)) and -15 or 0)
                                     local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
                                     local dipPct = math.floor((math.abs((st.realFloor - st.med7) / st.med7) * 100) + 0.5)
-                                    local score = 85 + catalogBonus + math.min(60, math.min(net3, net7)) + shockBonus
+                                    local score = 75 + raidBonus + math.min(55, math.min(net3, net7)) + thinBookBonus + shockBonus
                                     local shortWhyDip = (st.d24q and st.d24q <= -15)
-                                        and string.format("-%d%% vs 7D · Qty %d%%", dipPct, math.floor(st.d24q + 0.5))
+                                        and string.format("-%d%% vs 7D · %d%% qty", dipPct, math.floor(st.d24q + 0.5))
                                         or string.format("-%d%% vs 7D (%s)", dipPct, NS.FormatMoney(st.med7, true))
                                     RegisterCandidate({
                                         kind         = "BUY",
@@ -740,7 +903,7 @@ function Advisor:Analyze(opts)
 
                         -- Strategy C: Quick Wall-Gap Flip (fresh orderBook tiers <= 30m, clean gap)
                         if type(st.tiers) == "table" and #st.tiers >= 2 and st.med7 >= 800 and (maxScanTs - st.lastScan) <= 1800 then
-                            local maxSpend = math.min(math.floor(deployableCash * 0.40), 250000)
+                            local maxSpend = math.min(math.floor(evalDeployable * 0.40), 250000)
                             local quickMinROI = math.max(20, minNetROI - 3)
                             local cumCost, cumQty = 0, 0
                             for k = 1, (#st.tiers - 1) do
@@ -757,7 +920,8 @@ function Advisor:Analyze(opts)
                                         local netProfit = (relistP * (1 - cutRate) * cumQty) - cumCost
                                         local netRoi = (netProfit / cumCost) * 100
                                         if netRoi >= quickMinROI and netProfit >= 15000 then
-                                            local score = 95 + math.min(60, netRoi) + math.min(30, netProfit / 10000)
+                                            local raidBonus = isRaidCore and 25 or 0
+                                            local score = 80 + raidBonus + math.min(45, netRoi) + math.min(20, netProfit / 10000)
                                             RegisterCandidate({
                                                 kind         = "QUICK",
                                                 tag          = "QUICK_FLIP",
@@ -807,7 +971,8 @@ function Advisor:Analyze(opts)
 
     local buyRows = {}
     local quickRows = {}
-    local remainingBudget = deployableCash
+    local watchBuyRows = {}
+    local remainingBudget = canBuy and deployableCash or 0
     local allocatedTotal = 0
     local totalOwnedCost = 0
     for _, cVal in pairs(ownedCostByItem) do
@@ -817,40 +982,53 @@ function Advisor:Analyze(opts)
     local perItemCap = math.max(50000, math.floor(deployableCash * 0.32))
     local maxExposure = math.max(100000, math.floor(totalEquity * 0.28))
 
-    for i = 1, #sortedCands do
-        local c = sortedCands[i]
-        if #buyRows >= 8 or remainingBudget < 20000 then break end
+    if canBuy then
+        for i = 1, #sortedCands do
+            local c = sortedCands[i]
+            if #buyRows >= 8 or remainingBudget < 20000 then break end
 
-        local existingCost = ownedCostByItem[c.itemID] or 0
-        local roomExposure = math.max(0, maxExposure - existingCost)
-        local itemBudget = math.min(remainingBudget, perItemCap, roomExposure)
+            local existingCost = ownedCostByItem[c.itemID] or 0
+            local roomExposure = math.max(0, maxExposure - existingCost)
+            local itemBudget = math.min(remainingBudget, perItemCap, roomExposure)
 
-        if c.fixedBudget then
-            if c.fixedBudget <= itemBudget and c.fixedBudget <= remainingBudget then
-                c.suggestedQty = c.fixedBuyQty
-                c.suggestedBudget = c.fixedBudget
-                remainingBudget = remainingBudget - c.fixedBudget
-                allocatedTotal = allocatedTotal + c.fixedBudget
-                table.insert(buyRows, c)
-                table.insert(quickRows, c)
-            end
-        elseif itemBudget >= math.max(20000, c.livePrice) and c.livePrice > 0 then
-            local maxByBudget = math.floor(itemBudget / c.livePrice)
-            local maxByDepth = math.max(1, c.availQty or maxByBudget)
-            local buyQty = math.min(maxByBudget, maxByDepth)
-            if buyQty >= 1 then
-                local estSpend = math.floor((buyQty * c.livePrice) + 0.5)
-                if estSpend >= 15000 or c.livePrice >= 15000 then
-                    c.suggestedQty = buyQty
-                    c.suggestedBudget = estSpend
-                    remainingBudget = remainingBudget - estSpend
-                    allocatedTotal = allocatedTotal + estSpend
-                    if existingCost > 0 then
-                        c.reason = c.reason .. " (Capped for existing stock)"
-                    end
+            if c.fixedBudget then
+                if c.fixedBudget <= itemBudget and c.fixedBudget <= remainingBudget then
+                    c.suggestedQty = c.fixedBuyQty
+                    c.suggestedBudget = c.fixedBudget
+                    remainingBudget = remainingBudget - c.fixedBudget
+                    allocatedTotal = allocatedTotal + c.fixedBudget
                     table.insert(buyRows, c)
+                    table.insert(quickRows, c)
+                end
+            elseif itemBudget >= math.max(20000, c.livePrice) and c.livePrice > 0 then
+                local maxByBudget = math.floor(itemBudget / c.livePrice)
+                local maxByDepth = math.max(1, c.availQty or maxByBudget)
+                local buyQty = math.min(maxByBudget, maxByDepth)
+                if buyQty >= 1 then
+                    local estSpend = math.floor((buyQty * c.livePrice) + 0.5)
+                    if estSpend >= 15000 or c.livePrice >= 15000 then
+                        c.suggestedQty = buyQty
+                        c.suggestedBudget = estSpend
+                        remainingBudget = remainingBudget - estSpend
+                        allocatedTotal = allocatedTotal + estSpend
+                        if existingCost > 0 then
+                            c.reason = c.reason .. " (Capped for existing stock)"
+                        end
+                        table.insert(buyRows, c)
+                    end
                 end
             end
+        end
+    else
+        -- Low-cash reference Watch List (0 gold allocated, HOLD_CASH stays enforced!)
+        -- Shows top 5 live deals so user can see what's on sale & decide whether to mail alt gold.
+        for i = 1, math.min(5, #sortedCands) do
+            local c = sortedCands[i]
+            local refQty = c.fixedBuyQty or math.max(1, math.min(c.availQty or 10, math.floor(120000 / math.max(1, c.livePrice))))
+            c.suggestedQty = refQty
+            c.suggestedBudget = c.fixedBudget or math.floor((refQty * c.livePrice) + 0.5)
+            c.watchOnly = true
+            table.insert(watchBuyRows, c)
         end
     end
 
@@ -860,7 +1038,11 @@ function Advisor:Analyze(opts)
     local stance, stanceReason
     if not canBuy then
         stance = "HOLD_CASH"
-        stanceReason = string.format("HOLD CASH — Only %s on hand. Keep gold liquid for AH deposits & relisting.", NS.FormatMoney(totalCash, true))
+        if cashScope ~= "ALL" and allAltsCash >= DEFAULT_MIN_TOTAL_CASH then
+            stanceReason = string.format("HOLD CASH — Only %s on hand. Click Char -> All Alts (%s) to deploy.", NS.FormatMoney(totalCash, true), NS.FormatMoney(allAltsCash, true))
+        else
+            stanceReason = string.format("HOLD CASH — Only %s on hand. Keep gold liquid for AH deposits & relisting.", NS.FormatMoney(totalCash, true))
+        end
     elseif #buyRows == 0 then
         stance = "HOLD_CASH"
         stanceReason = string.format("HOLD CASH — No items pass your >= %d%% net ROI & safety filters right now. Don't force a weak trade!", minNetROI)
@@ -880,12 +1062,14 @@ function Advisor:Analyze(opts)
         scanTs          = maxScanTs,
         scanAgeSec      = scanAgeSec,
         totalCash       = totalCash,
+        allAltsCash     = allAltsCash,
         reserveCash     = reserveCash,
         deployableCash  = deployableCash,
         allocatedTotal  = allocatedTotal,
         stance          = stance,
         stanceReason    = stanceReason,
         buyRows         = buyRows,
+        watchBuyRows    = watchBuyRows,
         quickRows       = quickRows,
         holdingRows     = holdingRows,
         sellAlertCount  = sellAlertCount,

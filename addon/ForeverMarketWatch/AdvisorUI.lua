@@ -14,8 +14,10 @@ local BADGE_STYLES = {
     CRAFT_ARB  = { pill = "BUY",    sub = "Craft Arb", bg = { 0.08, 0.34, 0.17, 0.95 }, border = { 0.22, 0.85, 0.45, 0.95 }, hex = "|cFF22EB70" },
     DIP_BUY    = { pill = "BUY",    sub = "Dip Buy",   bg = { 0.07, 0.26, 0.34, 0.95 }, border = { 0.32, 0.86, 1.00, 0.95 }, hex = "|cFF52E0FF" },
     QUICK_FLIP = { pill = "FLIP",   sub = "Wall Gap",  bg = { 0.36, 0.28, 0.06, 0.95 }, border = { 1.00, 0.82, 0.15, 0.95 }, hex = "|cFFFFD100" },
+    WATCH      = { pill = "WATCH",  sub = "Low Cash",  bg = { 0.24, 0.20, 0.12, 0.95 }, border = { 0.85, 0.68, 0.30, 0.90 }, hex = "|cFFFFCC66" },
     SELL_NOW   = { pill = "SELL",   sub = "Sell Now",  bg = { 0.40, 0.10, 0.10, 0.95 }, border = { 0.96, 0.34, 0.32, 0.95 }, hex = "|cFFF55954" },
     LADDER     = { pill = "LADDER", sub = "24h Split", bg = { 0.10, 0.30, 0.22, 0.95 }, border = { 0.24, 0.84, 0.56, 0.95 }, hex = "|cFF38D972" },
+    LISTED     = { pill = "ON AH",  sub = "Listed",    bg = { 0.08, 0.22, 0.32, 0.95 }, border = { 0.32, 0.78, 0.96, 0.95 }, hex = "|cFF52E0FF" },
     HOLD       = { pill = "HOLD",   sub = "Sit Tight", bg = { 0.20, 0.18, 0.16, 0.95 }, border = { 0.55, 0.50, 0.42, 0.85 }, hex = "|cFFC9B99B" },
 }
 
@@ -397,7 +399,8 @@ function AdvisorUI.Create(parent, onOpenItem)
             return
         end
 
-        viewBtns.BUY:SetTextLabel((#res.buyRows > 0) and string.format("Buy (%d)", #res.buyRows) or "Buy List")
+        viewBtns.BUY:SetTextLabel((#res.buyRows > 0) and string.format("Buy (%d)", #res.buyRows)
+            or ((res.watchBuyRows and #res.watchBuyRows > 0) and string.format("|cFFFFCC66Watch (%d)|r", #res.watchBuyRows) or "Buy List"))
         if res.sellAlertCount and res.sellAlertCount > 0 then
             viewBtns.HOLDINGS:SetTextLabel(string.format("Holdings |cFFF55954(%d!)|r", res.sellAlertCount))
         elseif #res.holdingRows > 0 then
@@ -414,7 +417,11 @@ function AdvisorUI.Create(parent, onOpenItem)
         elseif res.stance == "HOLD_CASH" then
             verdictTxt:SetText("|cFFFFB84DHOLD CASH|r")
             if (res.totalCash or 0) < 100000 then
-                summaryLeft:SetText("Low cash — save gold for AH deposits.")
+                if cashScope ~= "ALL" and (res.allAltsCash or 0) >= 100000 then
+                    summaryLeft:SetText("Low cash — click |cFFFFD100Char -> All Alts|r (" .. NS.FormatMoney(res.allAltsCash, true) .. ") to deploy.")
+                else
+                    summaryLeft:SetText("Low cash — save gold for AH deposits.")
+                end
             else
                 summaryLeft:SetText(string.format("0 plays pass >=%d%% net ROI & safety checks.", minNetROI))
             end
@@ -438,7 +445,11 @@ function AdvisorUI.Create(parent, onOpenItem)
         -- Filtered rows
         local list = {}
         if viewMode == "BUY" then
-            for i = 1, #res.buyRows do table.insert(list, res.buyRows[i]) end
+            if #res.buyRows > 0 then
+                for i = 1, #res.buyRows do table.insert(list, res.buyRows[i]) end
+            elseif (res.totalCash or 0) < 100000 and res.watchBuyRows and #res.watchBuyRows > 0 then
+                for i = 1, #res.watchBuyRows do table.insert(list, res.watchBuyRows[i]) end
+            end
         elseif viewMode == "HOLDINGS" then
             for i = 1, #res.holdingRows do table.insert(list, res.holdingRows[i]) end
         elseif viewMode == "QUICK" then
@@ -472,7 +483,8 @@ function AdvisorUI.Create(parent, onOpenItem)
             local bgC = ((i % 2) == 0) and NS.COLORS.BG_ROW_ALT or NS.COLORS.BG_ROW
             row.bg:SetColorTexture(bgC[1], bgC[2], bgC[3], bgC[4])
 
-            local st = BADGE_STYLES[d.tag] or BADGE_STYLES.HOLD
+            local styleKey = d.watchOnly and "WATCH" or d.tag
+            local st = BADGE_STYLES[styleKey] or BADGE_STYLES.HOLD
             row.badgeFill:SetColorTexture(st.bg[1], st.bg[2], st.bg[3], st.bg[4])
             row.badgeTop:SetColorTexture(st.border[1], st.border[2], st.border[3], st.border[4])
             row.badgeBot:SetColorTexture(st.border[1], st.border[2], st.border[3], st.border[4])
@@ -484,28 +496,54 @@ function AdvisorUI.Create(parent, onOpenItem)
             row.nameTxt:SetText(d.name)
 
             if d.kind == "HOLDING" then
-                row.subTxt:SetText(st.sub .. "  ·  x" .. tostring(d.qty or 0))
+                local ahCount = d.ahQty or 0
+                local locSub = (ahCount > 0) and string.format("%s  ·  x%d (AH %d)", st.sub, d.qty or 0, ahCount) or (st.sub .. "  ·  x" .. tostring(d.qty or 0))
+                row.subTxt:SetText(locSub)
+
+                local function FormatTargetROI()
+                    if d.targetROI1 and d.targetROI2 and math.floor(d.targetROI2 + 0.5) > math.floor(d.targetROI1 + 0.5) then
+                        local r1 = math.floor(d.targetROI1 + 0.5)
+                        local r2 = math.floor(d.targetROI2 + 0.5)
+                        return string.format("|cFF22EB70+%d%%..+%d%% tgt|r", math.max(0, r1), math.max(0, r2))
+                    elseif d.targetROI1 then
+                        local r1 = math.floor(d.targetROI1 + 0.5)
+                        return string.format("|cFF22EB70+%d%% tgt|r", math.max(0, r1))
+                    end
+                    return NS.FormatSignedPct(d.netROI or 0, 0) .. " net"
+                end
+
                 if d.tag == "SELL_NOW" then
                     row.qtyTop:SetText("|cFFF55954Sell " .. tostring(d.listQty or d.qty or 0) .. "|r")
                     row.qtySub:SetText((d.holdQty or 0) > 0 and ("Hold " .. tostring(d.holdQty)) or "Sell All")
                     row.priceTop:SetText("|cFFF55954@ " .. NS.FormatMoney(d.exit1 or d.livePrice or 0, true) .. "|r")
                     row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true))
+                    row.roiTxt:SetText(NS.FormatSignedPct(d.netROI or 0, 0) .. " net")
+                elseif d.tag == "LISTED" then
+                    row.qtyTop:SetText("|cFF52E0FFOn AH " .. tostring(ahCount) .. "|r")
+                    row.qtySub:SetText((d.holdQty or 0) > 0 and ("Hold " .. tostring(d.holdQty)) or "All Listed")
+                    local exitStr = (d.exit2 and d.exit2 > (d.exit1 or 0))
+                        and (NS.FormatMoney(d.exit1, true) .. " / " .. NS.FormatMoney(d.exit2, true))
+                        or NS.FormatMoney(d.exit1 or 0, true)
+                    row.priceTop:SetText("|cFF52E0FF" .. exitStr .. "|r")
+                    row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true) .. " · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                    row.roiTxt:SetText(FormatTargetROI())
                 elseif d.tag == "LADDER" then
-                    row.qtyTop:SetText("|cFF38D972List " .. tostring(d.listQty or 0) .. "|r")
+                    row.qtyTop:SetText((ahCount > 0) and ("|cFF38D972List +" .. tostring(d.listQty or 0) .. "|r") or ("|cFF38D972List " .. tostring(d.listQty or 0) .. "|r"))
                     row.qtySub:SetText("Hold " .. tostring(d.holdQty or 0))
                     local exitStr = (d.exit2 and d.exit2 > (d.exit1 or 0))
                         and (NS.FormatMoney(d.exit1, true) .. " / " .. NS.FormatMoney(d.exit2, true))
                         or NS.FormatMoney(d.exit1 or 0, true)
                     row.priceTop:SetText("|cFF38D972" .. exitStr .. "|r")
                     row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true) .. " · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                    row.roiTxt:SetText(FormatTargetROI())
                 else
                     row.qtyTop:SetText("|cFFC9B99Bx" .. tostring(d.qty or 0) .. "|r")
-                    row.qtySub:SetText("Hold")
+                    row.qtySub:SetText((ahCount > 0) and ("AH " .. tostring(ahCount) .. " · Hold") or "Hold")
                     row.priceTop:SetText("BE " .. NS.FormatMoney(d.breakEven or 0, true))
                     row.priceSub:SetText("Now " .. ((d.livePrice and d.livePrice > 0) and NS.FormatMoney(d.livePrice, true) or "--"))
+                    row.roiTxt:SetText(NS.FormatSignedPct(d.netROI or 0, 0) .. " net")
                 end
 
-                row.roiTxt:SetText(NS.FormatSignedPct(d.netROI or 0, 0) .. " net")
                 row.whyTxt:SetText(d.shortWhy or "")
                 row.goBtn:SetTextLabel(d.tag == "SELL_NOW" and "|cFFF55954Post|r" or "Post")
                 row.goBtn:SetScript("OnClick", function()
@@ -519,7 +557,8 @@ function AdvisorUI.Create(parent, onOpenItem)
                     end
                 end)
             else
-                row.subTxt:SetText(st.sub)
+                local origStyle = BADGE_STYLES[d.tag] or st
+                row.subTxt:SetText(d.watchOnly and (origStyle.sub .. " · Watch") or st.sub)
                 row.qtyTop:SetText("|cFFFFD100" .. tostring(d.suggestedQty or 0) .. "u|r")
                 row.qtySub:SetText("~" .. NS.FormatMoney(d.suggestedBudget or 0, true))
                 row.priceTop:SetText("<= " .. NS.FormatMoney(d.entryPrice or 0, true))
