@@ -556,6 +556,8 @@ function AdvisorUI.Create(parent, onOpenItem)
         child:SetHeight(math.max(1, #list * ROW_H))
     end
 
+    local lastAnalyzedAt = 0
+
     function frame:RunAnalysis()
         if not NS.Advisor or not NS.Advisor.Analyze then return end
         lastResult = NS.Advisor:Analyze({
@@ -564,6 +566,7 @@ function AdvisorUI.Create(parent, onOpenItem)
             reservePct      = reservePct,
             cashScope       = cashScope,
         })
+        lastAnalyzedAt = (time and time()) or 0
         self:RenderResult()
     end
 
@@ -577,6 +580,9 @@ function AdvisorUI.Create(parent, onOpenItem)
             end
         elseif self:IsShown() then
             self:RunAnalysis()
+        else
+            -- Mark stale so next time user opens Advisor tab it recomputes once
+            lastAnalyzedAt = 0
         end
     end
 
@@ -603,9 +609,17 @@ function AdvisorUI.Create(parent, onOpenItem)
         end
     end)
 
-    function frame:Refresh()
+    function frame:Refresh(forceAnalyze)
+        if not self:IsShown() then return end
         UpdateSettingButtons()
-        if not pendingScanRun then
+        if pendingScanRun then
+            self:RenderResult()
+            return
+        end
+        local now = (time and time()) or 0
+        -- Never re-scan all AH items on noisy background DATA_UPDATED events;
+        -- only re-analyze on explicit user click, tab open when stale (>20s), or Full Scan complete.
+        if forceAnalyze or (not lastResult) or ((now - lastAnalyzedAt) >= 20) then
             self:RunAnalysis()
         else
             self:RenderResult()

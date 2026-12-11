@@ -104,11 +104,12 @@ local function ComputeMedian(values)
     return math.floor(((values[mid] + values[mid + 1]) / 2) + 0.5)
 end
 
-local function ResolveItemMeta(itemID, hist, inv)
+local function ResolveItemMeta(itemID, hist, inv, allowServerRequest)
     local watch = NS.DB and NS.DB.GetWatchItem and NS.DB:GetWatchItem(itemID) or nil
     local cat   = NS.Catalog and NS.Catalog.BY_ID and NS.Catalog.BY_ID[itemID] or nil
     local liveName, _, liveQual, _, _, _, _, liveMaxStack, _, liveIcon = NS.Compat and NS.Compat.GetItemInfo and NS.Compat.GetItemInfo(itemID)
-    if not liveName and NS.Compat and NS.Compat.RequestLoadItemDataByID then
+    -- NEVER fire RequestLoadItemDataByID across 7,500 AH items! Only request metadata for final displayed rows.
+    if allowServerRequest and not liveName and NS.Compat and NS.Compat.RequestLoadItemDataByID then
         NS.Compat.RequestLoadItemDataByID(itemID)
     end
     local name = liveName or (watch and watch.name) or (inv and inv.name) or (hist and hist.name) or (cat and cat[2]) or ("Item #" .. tostring(itemID))
@@ -671,13 +672,27 @@ function Advisor:Analyze(opts)
         end
 
         -- Strategy B & C: Broad Market Commodity Dips + Quick Wall-Gap Flips
+        -- Fast O(1) pre-filters run BEFORE GetStats() so we skip ~90% of non-commodity/stale items
+        -- without allocating tables, sorting arrays, or touching GetItemInfo().
         for itemID, hist in pairs(market.history or {}) do
             if type(hist) == "table" then
-                local st = GetStats(itemID)
-                if st and st.realFloor >= 800 and st.qty >= 15 and st.ptsCount >= 15 and (maxScanTs - st.lastScan) <= 7200 then
-                    local name, icon, quality, maxStack = ResolveItemMeta(itemID, hist, nil)
-                    local okCommodity = (not commoditiesOnly) or Advisor.IsPureCommodity(itemID, name, maxStack, st.qty)
+                local quickLastScan = tonumber(hist.lastScan) or 0
+                local intra = hist.intraday
+                local intraCount = (type(intra) == "table") and #intra or 0
+                local lastPt = (intraCount >= 15) and intra[intraCount] or nil
+                local quickTs = (type(lastPt) == "table" and tonumber(lastPt[1])) or quickLastScan
+                local effectiveScan = (quickTs > quickLastScan) and quickTs or quickLastScan
+                local quickQty = (type(lastPt) == "table" and tonumber(lastPt[5])) or 0
+                local quickMin = (type(lastPt) == "table" and tonumber(lastPt[2])) or 0
+
+                if intraCount >= 15 and quickQty >= 15 and quickMin >= 500 and (maxScanTs - effectiveScan) <= 7200 then
+                    local fastName = hist.name or ""
+                    local okCommodity = (not commoditiesOnly) or Advisor.IsPureCommodity(itemID, fastName, nil, quickQty)
                     if okCommodity then
+                        local st = GetStats(itemID)
+                        if st and st.realFloor >= 800 and st.qty >= 15 and st.ptsCount >= 15 and (maxScanTs - st.lastScan) <= 7200 then
+                            local name, icon, quality, maxStack = ResolveItemMeta(itemID, hist, nil, false)
+                            if (not commoditiesOnly) or Advisor.IsPureCommodity(itemID, name, maxStack, st.qty) then
                         -- Strategy B: Mean-Reversion Dip Buy (with Falling-Knife, Supply-Flood & Overpriced-Craft guards!)
                         if st.realFloor >= 1500 and st.qty >= 20 and st.med7 > 0 and st.med3 > 0 then
                             local notFallingKnife = (st.med3 / st.med7) >= 0.65
@@ -774,6 +789,8 @@ function Advisor:Analyze(opts)
                 end
             end
         end
+    end
+    end
     end
 
     ----------------------------------------------------------------------------

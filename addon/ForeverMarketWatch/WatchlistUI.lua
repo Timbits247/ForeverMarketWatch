@@ -2218,6 +2218,7 @@ function UI.GetOrCreateMainView()
         if reason == "FULL_SCAN_COMPLETE" and mainView and mainView._advisorPage and mainView._advisorPage.OnFullScanComplete then
             mainView._advisorPage:OnFullScanComplete()
         end
+        if not mainView or not mainView:IsShown() then return end
         UI.RefreshAll()
     end)
     NS:RegisterCallback("GROUPS_UPDATED", function() UI.RefreshGroups() end)
