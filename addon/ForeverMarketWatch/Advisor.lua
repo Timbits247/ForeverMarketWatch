@@ -40,15 +40,28 @@ local NON_COMMODITY_PREFIXES = {
     "^eight of ",
 }
 
--- World-drop / leveling-spam consumables whose AH supply comes almost entirely from dungeon/mob drops
--- or Alchemy skill-ups, so they permanently trade far below herb craft cost and should never trigger CRAFT_ARB.
+-- Professions whose finished goods are true raid consumables that must be replenished at live mat cost
+-- (excludes raw-leather 6:1 upgrades, Engineering leveling spam like Thorium Grenade, and 3-day CD hides/cloth).
+local CRAFT_ARB_PROFESSIONS = {
+    ["Alchemy"]           = true,
+    ["Cooking & Fishing"] = true,
+}
+
+-- Additional non-Alchemy/Cooking raid consumables eligible for Craft Arb (e.g. Brilliant Wizard/Mana Oils)
+local CRAFT_ARB_EXTRA_IDS = {
+    [20748] = true, -- Brilliant Mana Oil
+    [20749] = true, -- Brilliant Wizard Oil
+}
+
+-- World-drop / leveling-spam consumables & transmutes excluded from Craft Arb
 local WORLD_DROP_CRAFT_EXCLUDED = {
-    [1710] = true, -- Greater Healing Potion
-    [3928] = true, -- Superior Healing Potion
-    [6149] = true, -- Greater Mana Potion
-    [3827] = true, -- Mana Potion
-    [929]  = true, -- Healing Potion
-    [6373] = true, -- Elixir of Fire Power (low-level 4s-5s skill-up/spam pot)
+    [1710]  = true, -- Greater Healing Potion
+    [3928]  = true, -- Superior Healing Potion
+    [6149]  = true, -- Greater Mana Potion
+    [3827]  = true, -- Mana Potion
+    [929]   = true, -- Healing Potion
+    [6373]  = true, -- Elixir of Fire Power (low-level 4s-6s skill-up spam)
+    [12360] = true, -- Arcanite Bar (2-day Transmute CD, not herb arb)
 }
 
 local DEFAULT_MIN_CASH_FLOOR = 50000  -- 5g hard deposit reserve floor
@@ -610,10 +623,11 @@ function Advisor:Analyze(opts)
             for i = 1, #NS.Arbitrage.RECIPES do
                 local rec = NS.Arbitrage.RECIPES[i]
                 local id = rec.productID
+                local eligibleProf = CRAFT_ARB_PROFESSIONS[rec.profession] or CRAFT_ARB_EXTRA_IDS[id]
                 local hist = market.history and market.history[id]
-                local st = GetStats(id)
+                local st = eligibleProf and GetStats(id) or nil
                 -- Exclude world-drop leveling pots & require real >= 10s unit value (no 4s stack-bloat clutter!)
-                if (not WORLD_DROP_CRAFT_EXCLUDED[id]) and st and st.realFloor >= 1000 and st.qty >= 15 and (maxScanTs - st.lastScan) <= 86400 then
+                if eligibleProf and (not WORLD_DROP_CRAFT_EXCLUDED[id]) and st and st.realFloor >= 1000 and st.qty >= 15 and (maxScanTs - st.lastScan) <= 86400 then
                     local craftCost, topMat = Advisor.ComputeRecipeCraftCost(id, market, maxScanTs, statsCache)
                     -- Mathematical world-drop guard: if 7D median has NEVER even traded within 35% of craft cost,
                     -- supply is mob-dropped / skill-up spam and will NOT converge to craft cost!
@@ -683,7 +697,9 @@ function Advisor:Analyze(opts)
                                     local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
                                     local dipPct = math.floor((math.abs((st.realFloor - st.med7) / st.med7) * 100) + 0.5)
                                     local score = 85 + catalogBonus + math.min(60, math.min(net3, net7)) + shockBonus
-                                    local shortSup = (st.d24q and st.d24q <= -15) and string.format(" · Qty %d%%", math.floor(st.d24q + 0.5)) or ""
+                                    local shortWhyDip = (st.d24q and st.d24q <= -15)
+                                        and string.format("-%d%% vs 7D · Qty %d%%", dipPct, math.floor(st.d24q + 0.5))
+                                        or string.format("-%d%% vs 7D (%s)", dipPct, NS.FormatMoney(st.med7, true))
                                     RegisterCandidate({
                                         kind         = "BUY",
                                         tag          = "DIP_BUY",
@@ -700,7 +716,7 @@ function Advisor:Analyze(opts)
                                         actionShort  = string.format("BUY -> Ladder %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true)),
                                         actionDetail = string.format("Buy <= %s · Target 3D/7D rebound", NS.FormatMoney(entryMax, true)),
                                         reason       = string.format("-%d%% below 7D Med (%s) · 3D stable (%s)%s.", dipPct, NS.FormatMoney(st.med7, true), NS.FormatMoney(st.med3, true), supStr),
-                                        shortWhy     = string.format("-%d%% vs 7D (%s)%s", dipPct, NS.FormatMoney(st.med7, true), shortSup),
+                                        shortWhy     = shortWhyDip,
                                         score        = score,
                                     })
                                 end
