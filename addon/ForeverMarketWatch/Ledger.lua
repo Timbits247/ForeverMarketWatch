@@ -99,6 +99,10 @@ local function IsSameRealmCharacter(rawName)
     then
         return true, shortName
     end
+    -- On WoW: Forever (surname-enabled client), there is no cross-realm "-Realm" suffix
+    if NS.GetSurnameSeparator and NS.GetSurnameSeparator() then
+        return true, clean
+    end
     return false, shortName
 end
 
@@ -458,7 +462,8 @@ end
 local function CommitPendingMailSale(sale)
     if not sale then return end
     if sale.isTransfer then
-        local me = (UnitName and UnitName("player")) or "Alt"
+        local me = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
+        if me == "" then me = "Alt" end
         local ok = NS.DB:RecordGoldTransfer(sale.sender, me, sale.money)
         if ok then
             AnnounceTransfer(sale.sender, me, sale.money)
@@ -489,7 +494,8 @@ local function CaptureCurrentGold(silent, fromMoneyEvent)
         -- Never overwrite an existing positive balance with 0 unless PLAYER_MONEY fired directly
         -- (or after a post-load re-check confirms the character really has 0c).
         if cur == 0 and not fromMoneyEvent then
-            local ch = UnitName and UnitName("player")
+            local ch = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
+            if ch == "" then ch = nil end
             local mkt = NS.DB.GetActiveMarket and NS.DB:GetActiveMarket()
             local prev = (ch and mkt and mkt.charGold and mkt.charGold[ch] and mkt.charGold[ch].current) or 0
             if prev > 0 then
@@ -830,7 +836,8 @@ function Ledger:Init()
                 local isKnown, canonName = NS.DB:IsKnownCharacter(shortRecipient)
                 if not isKnown then return end
 
-                local me = (UnitName and UnitName("player")) or "Alt"
+                local me = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
+        if me == "" then me = "Alt" end
                 if canonName:lower() == me:lower() then return end
 
                 -- 1. Track alt-to-alt gold transfer
@@ -1084,6 +1091,9 @@ function Ledger:Init()
     eventFrame:SetScript("OnEvent", function(_, event, arg1, arg2)
         if event == "PLAYER_ENTERING_WORLD" then
             isLoggingOut = false
+            if NS.DB and NS.DB.MigrateLegacyFirstNameToFullName and not NS.DB:IsDemoMode() then
+                NS.DB:MigrateLegacyFirstNameToFullName()
+            end
             lastKnownMoney = SafeGetMoney()
             if lastKnownMoney > 0 then
                 CaptureCurrentGold(false, false)

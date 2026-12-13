@@ -454,7 +454,7 @@ local function GetAvailableCash(market, cashScope, cashOverride)
     end
     if cashScope == "ALL" then
         local sum = 0
-        local me = (UnitName and UnitName("player")) or ""
+        local me = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
         local meLower = me:lower()
         local countedMe = false
         for ch, rec in pairs(market.charGold or {}) do
@@ -477,7 +477,7 @@ local function GetAvailableCash(market, cashScope, cashOverride)
         local m = tonumber(GetMoney()) or 0
         if m > 0 then return math.floor(m + 0.5) end
     end
-    local me = (UnitName and UnitName("player")) or ""
+    local me = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
     if me ~= "" and type(market.charGold) == "table" then
         for ch, rec in pairs(market.charGold) do
             if ch:lower() == me:lower() and type(rec) == "table" then
@@ -498,7 +498,8 @@ function Advisor:Analyze(opts)
     local minNetROI = tonumber(opts.minNetROI) or 25
     local reservePct = tonumber(opts.reservePct) or 20
     local cashScope = opts.cashScope or "CURRENT"
-    local charFilter = opts.charFilter or ((UnitName and UnitName("player")) or "ALL")
+    local meDefault = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
+    local charFilter = opts.charFilter or ((meDefault ~= "") and meDefault or "ALL")
     if cashScope == "ALL" and not opts.charFilter then
         charFilter = "ALL"
     end
@@ -582,7 +583,9 @@ function Advisor:Analyze(opts)
         local breakEven = (avgCost > 0) and math.ceil(avgCost / (1 - cutRate)) or 0
         local livePrice = (st and st.realFloor and st.realFloor > 0) and st.realFloor or 0
         local netPnLPct = (avgCost > 0 and livePrice > 0) and ((((livePrice * (1 - cutRate)) - avgCost) / avgCost) * 100) or nil
-        local craftCost = Advisor.ComputeRecipeCraftCost(itemID, market, maxScanTs, statsCache)
+        local holdRec = NS.Arbitrage and NS.Arbitrage.BY_PRODUCT and NS.Arbitrage.BY_PRODUCT[itemID]
+        local eligibleHoldCraft = holdRec and (CRAFT_ARB_PROFESSIONS[holdRec.profession] or CRAFT_ARB_EXTRA_IDS[itemID]) and (not WORLD_DROP_CRAFT_EXCLUDED[itemID])
+        local craftCost = eligibleHoldCraft and Advisor.ComputeRecipeCraftCost(itemID, market, maxScanTs, statsCache) or nil
         local isRaidCore = (RAID_CORE_IDS[itemID] == true)
 
         local tag, actionShort, actionDetail, reason, shortWhy, priority

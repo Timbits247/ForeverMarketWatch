@@ -1178,7 +1178,8 @@ local function ProcessOwnedAuctionsUpdate()
         end
     end
 
-    local playerName = (UnitName and UnitName("player")) or "Alt"
+    local playerName = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
+    if playerName == "" then playerName = "Alt" end
     NS.DB:SetOwnedAuctions(playerName, list, time())
 
     if pendingOwnedPriceScan then

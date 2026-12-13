@@ -6,8 +6,8 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "2.9.6"
-NS.SCHEMA_VERSION = 9
+NS.VERSION = "2.9.7"
+NS.SCHEMA_VERSION = 10
 NS.MAX_COPPER = 99999999999 -- ~10M gold hard safety ceiling (prevents Inf/NaN corruption)
 NS.MAX_QTY    = 1000000
 NS.MAX_VALID_TS = 4102444800 -- 2100-01-01 UTC (guards C localtime() against overflow)
@@ -222,6 +222,27 @@ function NS.Compat.ParseItemID(input)
     end
 
     return nil
+end
+
+function NS.GetSurnameSeparator()
+    local c = Constants and Constants.CharacterNameSeparatorConsts
+    return c and c.CHARACTERNAME_SURNAME_SEPARATOR or nil
+end
+
+-- Returns the full character name on WoW: Forever ("Timbits Glazedover") where
+-- UnitName / UnitNameUnmodified returns (firstName, surname) as two values,
+-- and standard single-word name on Classic/Retail clients without surnames.
+function NS.GetPlayerFullName(unit)
+    local u = unit or "player"
+    local fn = UnitNameUnmodified or UnitName
+    if not fn then return "" end
+    local ok, first, second = pcall(fn, u)
+    if not ok or type(first) ~= "string" or first == "" then return "" end
+    local sep = NS.GetSurnameSeparator()
+    if sep and type(second) == "string" and second ~= "" then
+        return first .. sep .. second
+    end
+    return first
 end
 
 function NS.GetCurrentMarketKey()
@@ -611,7 +632,7 @@ function NS.CreateDropdown(parent, width, height, onSelect)
         local opts = btn._options or {}
         local rowH = 21
         local pad = 6
-        local menuW = math.max(btn:GetWidth(), 158)
+        local menuW = math.max(btn:GetWidth(), 188)
 
         for i = 1, #opts do
             local opt = opts[i]

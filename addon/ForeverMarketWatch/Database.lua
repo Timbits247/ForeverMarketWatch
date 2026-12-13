@@ -30,6 +30,17 @@ local demoModeActive = false
 local demoMarket = nil
 local activeMarketOverride = nil
 
+local function GetPlayerName(fallback)
+    local name = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
+    if name == "" and UnitName then
+        name = UnitName("player") or ""
+    end
+    if name == "" then
+        return fallback or ""
+    end
+    return name
+end
+
 local function DeepCopy(tbl)
     if type(tbl) ~= "table" then return tbl end
     local copy = {}
@@ -191,11 +202,206 @@ function DB:Init()
     -- Ensure current market exists, seed profession mats if not yet seeded,
     -- merge any synced Blizzard API feed data, and compact history.
     local market = self:GetActiveMarket()
+    self:MigrateLegacyFirstNameToFullName(nil, market)
     if not market.professionsSeeded then
         self:SeedProfessionMaterials(false)
     end
     self:MergeExternalFeed()
     self:CompactAll()
+end
+
+-- One-time WoW: Forever two-word name migration (v2.9.7 / schema v10):
+-- Earlier builds used `UnitName("player")` alone, which dropped the surname on WoW: Forever
+-- and collapsed alts sharing a first name (e.g. "Timbits Glazedover", "Timbits Crustader",
+-- "Timbits Bearclaw") into a single "Timbits" key.
+-- The FIRST time a character with surname logs in, migrates legacy single-word "<FirstName>"
+-- history cleanly to "<FirstName> <Surname>" once (preventing gold double-counting and
+-- orphaned ghost keys), while leaving subsequent alts with the same first name 100% separate!
+function DB:MigrateLegacyFirstNameToFullName(fullNameOverride, marketOverride)
+    if demoModeActive and not marketOverride then return false end
+    local fullName = fullNameOverride or GetPlayerName("")
+    if type(fullName) ~= "string" or fullName == "" then return false end
+
+    local sep = (NS.GetSurnameSeparator and NS.GetSurnameSeparator()) or " "
+    local sepIdx = fullName:find(sep, 1, true)
+    if not sepIdx or sepIdx <= 1 then return false end
+    local firstName = fullName:sub(1, sepIdx - 1)
+    if firstName == "" or firstName == fullName then return false end
+
+    local market = marketOverride or self:GetActiveMarket()
+    if type(market) ~= "table" then return false end
+    if type(market.migratedFirstNames) ~= "table" then
+        market.migratedFirstNames = {}
+    end
+
+    local firstLower = firstName:lower()
+    if market.migratedFirstNames[firstLower] then
+        return false
+    end
+
+    local function FindLegacyKey(tbl)
+        if type(tbl) ~= "table" then return nil end
+        if tbl[firstName] ~= nil then return firstName end
+        for k in pairs(tbl) do
+            if type(k) == "string" and k:lower() == firstLower then
+                return k
+            end
+        end
+        return nil
+    end
+
+    local touched = false
+
+    -- 1. charGold (preserve gold history graph; live GetMoney() immediately updates .current)
+    if type(market.charGold) == "table" then
+        local lk = FindLegacyKey(market.charGold)
+        if lk then
+            if market.charGold[fullName] == nil then
+                market.charGold[fullName] = market.charGold[lk]
+            end
+            market.charGold[lk] = nil
+            touched = true
+        end
+    end
+
+    -- 2. charInventory & ownedAuctions: clear stale single-word keys so live Bags/Bank/AH
+    --    re-snapshot accurately per full character name without cross-alt contamination.
+    if type(market.charInventory) == "table" then
+        local lk = FindLegacyKey(market.charInventory)
+        if lk then
+            market.charInventory[lk] = nil
+            touched = true
+        end
+    end
+    if type(market.ownedAuctions) == "table" then
+        local lk = FindLegacyKey(market.ownedAuctions)
+        if lk then
+            market.ownedAuctions[lk] = nil
+            touched = true
+        end
+    end
+
+    -- 3. charMeta (seed capital)
+    if type(market.charMeta) == "table" then
+        local lk = FindLegacyKey(market.charMeta)
+        if lk then
+            if market.charMeta[fullName] == nil then
+                market.charMeta[fullName] = market.charMeta[lk]
+            end
+            market.charMeta[lk] = nil
+            touched = true
+        end
+    end
+
+    -- 4. charGroups
+    if type(market.charGroups) == "table" then
+        for _, members in pairs(market.charGroups) do
+            if type(members) == "table" then
+                local lk = FindLegacyKey(members)
+                if lk then
+                    members[fullName] = true
+                    members[lk] = nil
+                    touched = true
+                end
+            end
+        end
+    end
+
+    -- 5. investments (byChar + holder)
+    if type(market.investments) == "table" then
+        for _, inv in pairs(market.investments) do
+            if type(inv) == "table" then
+                local invChanged = false
+                if type(inv.byChar) == "table" then
+                    local lk = FindLegacyKey(inv.byChar)
+                    if lk then
+                        local oldEntry = inv.byChar[lk]
+                        local curEntry = inv.byChar[fullName]
+                        if type(curEntry) == "table" and type(oldEntry) == "table" then
+                            curEntry.qty = (curEntry.qty or 0) + (oldEntry.qty or 0)
+                            curEntry.totalCost = (curEntry.totalCost or 0) + (oldEntry.totalCost or 0)
+                            curEntry.avgCost = (curEntry.qty > 0) and math.floor((curEntry.totalCost / curEntry.qty) + 0.5) or 0
+                        else
+                            inv.byChar[fullName] = oldEntry
+                        end
+                        inv.byChar[lk] = nil
+                        invChanged = true
+                        touched = true
+                    end
+                end
+                if type(inv.holder) == "string" and inv.holder ~= "" then
+                    local parts = {}
+                    local seenP = {}
+                    local replacedHolder = false
+                    for part in inv.holder:gmatch("[^,]+") do
+                        local p = part:match("^%s*(.-)%s*$")
+                        if p ~= "" then
+                            if p:lower() == firstLower then
+                                p = fullName
+                                replacedHolder = true
+                            end
+                            if not seenP[p:lower()] then
+                                seenP[p:lower()] = true
+                                table.insert(parts, p)
+                            end
+                        end
+                    end
+                    if replacedHolder then
+                        inv.holder = table.concat(parts, ", ")
+                        touched = true
+                    end
+                elseif invChanged and type(inv.byChar) == "table" then
+                    local names = {}
+                    for ch, b in pairs(inv.byChar) do
+                        if type(b) == "table" and (b.qty or 0) > 0 then
+                            table.insert(names, ch)
+                        end
+                    end
+                    table.sort(names)
+                    if #names > 0 then
+                        inv.holder = table.concat(names, ", ")
+                    end
+                end
+            end
+        end
+    end
+
+    -- 6. ledger entries
+    if type(market.ledger) == "table" then
+        for i = 1, #market.ledger do
+            local e = market.ledger[i]
+            if type(e) == "table" and type(e.character) == "string" and e.character:lower() == firstLower then
+                e.character = fullName
+                touched = true
+            end
+        end
+    end
+
+    -- 7. goldTransfers
+    if type(market.goldTransfers) == "table" then
+        for i = 1, #market.goldTransfers do
+            local tr = market.goldTransfers[i]
+            if type(tr) == "table" then
+                if type(tr.from) == "string" and tr.from:lower() == firstLower then
+                    tr.from = fullName
+                    touched = true
+                end
+                if type(tr.to) == "string" and tr.to:lower() == firstLower then
+                    tr.to = fullName
+                    touched = true
+                end
+            end
+        end
+    end
+
+    if touched then
+        market.migratedFirstNames[firstLower] = fullName
+        if not marketOverride then
+            NS.Print(string.format("Full-name update: migrated legacy '%s' -> '%s'. Log into your other alts once to register their full names.", firstName, fullName))
+            NS.FireCallback("DATA_UPDATED")
+        end
+    end
+    return touched
 end
 
 --------------------------------------------------------------------------------
@@ -666,7 +872,7 @@ end
 function DB:SnapshotCurrentCharBagsAndBank(marketOverride)
     if demoModeActive and not marketOverride then return 0 end
     local market = marketOverride or self:GetActiveMarket()
-    local me = (UnitName and UnitName("player")) or ""
+    local me = GetPlayerName("")
     if me == "" then return 0 end
 
     if type(market.charInventory) ~= "table" then
@@ -704,7 +910,7 @@ end
 function DB:UpdateMailInventorySnapshot(mailCounts, character, marketOverride)
     if demoModeActive and not marketOverride then return 0 end
     local market = marketOverride or self:GetActiveMarket()
-    local ch = (type(character) == "string" and character ~= "") and character or (UnitName and UnitName("player")) or ""
+    local ch = (type(character) == "string" and character ~= "") and character or GetPlayerName("")
     if ch == "" then return 0 end
 
     if type(market.charInventory) ~= "table" then
@@ -751,7 +957,7 @@ function DB:GetPhysicalItemBreakdown(itemID, charFilter, marketOverride)
     if not itemID or itemID <= 0 then return out end
 
     local market = marketOverride or self:GetActiveMarket()
-    local me = (not marketOverride and UnitName and UnitName("player")) or ""
+    local me = (not marketOverride) and GetPlayerName("") or ""
     local meLower = me:lower()
     local filterSet = self:BuildCharacterFilterSet(charFilter)
 
@@ -861,7 +1067,7 @@ function DB:LogInvestmentBuy(itemID, addQty, unitCostCopper, holderAlt, notes, s
 
     local market = self:GetActiveMarket()
     local existing = market.investments[itemID]
-    local defaultHolder = (UnitName and UnitName("player")) or "Alt"
+    local defaultHolder = GetPlayerName("Alt")
     local cleanHolder = NS.SanitizeText(holderAlt or "", 32)
     local holder = (cleanHolder ~= "") and cleanHolder or nil
     local cleanNotes = NS.SanitizeText(notes or "", 120)
@@ -1058,7 +1264,7 @@ function DB:UpdateInvestmentPosition(itemID, newQty, newAvgCost)
                     cb.totalCost = share * avg
                 end
             else
-                local me = (UnitName and UnitName("player")) or "Alt"
+                local me = GetPlayerName("Alt")
                 local cb = inv.byChar[me] or { realizedProfit = 0 }
                 cb.qty = q
                 cb.avgCost = avg
@@ -1228,7 +1434,7 @@ function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride, 
         return { trimmedItems = 0, trimmedUnits = 0, trimmedValue = 0 }
     end
     local market = marketOverride or self:GetActiveMarket()
-    local ch = (type(character) == "string" and character ~= "") and character or (UnitName and UnitName("player")) or ""
+    local ch = (type(character) == "string" and character ~= "") and character or GetPlayerName("")
     if ch == "" then
         return { trimmedItems = 0, trimmedUnits = 0, trimmedValue = 0 }
     end
@@ -1248,7 +1454,7 @@ function DB:SyncStockWithBagsAndAH(character, marketOverride, physicalOverride, 
         local charInv = (type(market.charInventory) == "table") and market.charInventory or {}
         local cKey = FindCharKeyCaseInsensitive(charInv, ch)
         local cRec = cKey and charInv[cKey] or nil
-        local me = (not marketOverride and UnitName and UnitName("player")) or ""
+        local me = (not marketOverride) and GetPlayerName("") or ""
         local isCurrentChar = (me ~= "" and me:lower() == ch:lower())
 
         -- 1. Bags + Bank (via GetItemCount(id, true) for current char, or cached charInventory) + Cached Mail
@@ -1445,9 +1651,7 @@ function DB:GetKnownCharacters()
         end
     end
 
-    if UnitName then
-        AddChar(UnitName("player"))
-    end
+    AddChar(GetPlayerName(""))
 
     if type(market.ledger) == "table" then
         for i = 1, #market.ledger do
@@ -1756,7 +1960,7 @@ function DB:RecordCharacterGold(copper, character, ts, silent, marketOverride, i
     copper = math.max(0, math.floor((tonumber(copper) or 0) + 0.5))
     local ch = (type(character) == "string" and character:match("^%s*(.-)%s*$") ~= "")
         and character:match("^%s*(.-)%s*$")
-        or (UnitName and UnitName("player"))
+        or GetPlayerName("")
     if type(ch) ~= "string" or ch == "" then return false end
 
     local market = marketOverride or self:GetActiveMarket()
@@ -2219,7 +2423,7 @@ function DB:AddPostedDeposit(itemID, qty, depositCopper, character, ts, marketOv
     table.insert(list, {
         qty     = math.max(1, math.floor((tonumber(qty) or 1) + 0.5)),
         deposit = dep,
-        char    = character or (UnitName and UnitName("player")) or "Alt",
+        char    = character or GetPlayerName("Alt"),
         ts      = now,
     })
 end
@@ -2264,7 +2468,7 @@ end
 
 function DB:SetOwnedAuctions(character, list, ts, marketOverride)
     if demoModeActive and not marketOverride then return end
-    local ch = (type(character) == "string" and character ~= "") and character or (UnitName and UnitName("player"))
+    local ch = (type(character) == "string" and character ~= "") and character or GetPlayerName("")
     if type(ch) ~= "string" or ch == "" then return end
 
     local market = marketOverride or self:GetActiveMarket()
@@ -2284,7 +2488,7 @@ function DB:GetOwnedAuctionsView(charFilter, marketOverride)
     local owned = (type(market.ownedAuctions) == "table") and market.ownedAuctions or {}
     local filterSet = self:BuildCharacterFilterSet(charFilter)
     local cutRate = (NS.Analytics and NS.Analytics.GetAHCutRate()) or 0.05
-    local playerName = (UnitName and UnitName("player")) or ""
+    local playerName = GetPlayerName("")
 
     local out = {}
     local undercutCount = 0
@@ -2571,7 +2775,7 @@ function DB:RecordLedgerBuy(itemID, qty, totalCostCopper, meta)
 
     local market = self:GetActiveMarket()
     local now = meta.ts or (time and time()) or 0
-    local character = meta.character or (UnitName and UnitName("player")) or "Alt"
+    local character = meta.character or GetPlayerName("Alt")
     local unitPrice = math.max(1, math.floor((totalCostCopper / qty) + 0.5))
     local name, icon, quality = ResolveLedgerItemMeta(market, itemID, meta)
 
@@ -2700,7 +2904,7 @@ function DB:RecordLedgerCraft(outputItemID, outputQty, reagents, meta, marketOve
 
     local market = marketOverride or self:GetActiveMarket()
     local now = meta.ts or (time and time()) or 0
-    local character = meta.character or (UnitName and UnitName("player")) or "Alt"
+    local character = meta.character or GetPlayerName("Alt")
     local name, icon, quality = ResolveLedgerItemMeta(market, outputItemID, meta)
 
     local totalCraftCost = 0
@@ -2952,7 +3156,7 @@ function DB:RecordLedgerSale(itemID, qty, grossCopper, ahCutCopper, meta, market
 
     local market = marketOverride or self:GetActiveMarket()
     local now = meta.ts or (time and time()) or 0
-    local character = meta.character or (UnitName and UnitName("player")) or "Alt"
+    local character = meta.character or GetPlayerName("Alt")
     local netProceeds = math.max(0, grossCopper - ahCutCopper)
     local unitPrice = math.max(1, math.floor((grossCopper / qty) + 0.5))
     local name, icon, quality = ResolveLedgerItemMeta(market, itemID, meta)
@@ -3189,7 +3393,7 @@ function DB:RecordLedgerDepositLoss(itemID, qty, depositCopper, meta)
 
     local market = self:GetActiveMarket()
     local now = meta.ts or (time and time()) or 0
-    local character = meta.character or (UnitName and UnitName("player")) or "Alt"
+    local character = meta.character or GetPlayerName("Alt")
     local name, icon, quality = ResolveLedgerItemMeta(market, itemID, meta)
 
     local entryId = market.ledgerNextId or ((#market.ledger) + 1)
@@ -4092,7 +4296,7 @@ function DB:HasRecentAHBuy(itemID, qty, totalPrice, windowSecs, nowTs, marketOve
 
     local now = nowTs or (time and time()) or 0
     local win = windowSecs or 600
-    local me = (UnitName and UnitName("player")) or ""
+    local me = GetPlayerName("")
     local meLower = me:lower()
 
     for i = #ledger, 1, -1 do

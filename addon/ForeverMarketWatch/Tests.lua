@@ -1055,6 +1055,63 @@ function NS.RunSelfTests()
         AssertTrue("Copyable AI Brief generated cleanly", type(briefText) == "string" and briefText:find("BUY PLAYS", 1, true) ~= nil)
     end
 
+    -- 29. v2.9.7 WoW: Forever Full Character Name (First + Surname) & Zero-Loss Migration
+    AssertTrue("GetPlayerFullName helper exists", type(NS.GetPlayerFullName) == "function")
+    local mockFullNameMkt = {
+        charGold = {
+            Timbits = { current = 1610000, history = { { baseNow - 3600, 1610000, 500000 } } },
+        },
+        charInventory = {
+            Timbits = { bag = { [9179] = 10 }, bank = {}, mail = {}, updatedAt = baseNow },
+        },
+        ownedAuctions = {
+            Timbits = { updatedAt = baseNow, list = { { itemID = 9179, qty = 5, unitPrice = 4500 } } },
+        },
+        charMeta = {
+            Timbits = { seedCapital = 250000 },
+        },
+        charGroups = {
+            ["Alts"] = { Timbits = true },
+        },
+        investments = {
+            [9179] = {
+                name = "Elixir of Greater Intellect", qty = 10, avgCost = 3500, totalCost = 35000,
+                holder = "Timbits",
+                byChar = { Timbits = { qty = 10, avgCost = 3500, totalCost = 35000 } },
+            },
+        },
+        ledger = {
+            { type = "BUY", itemID = 9179, qty = 10, gross = 35000, character = "Timbits", ts = baseNow - 1000 },
+        },
+        goldTransfers = {
+            { from = "Timbits", to = "Investor Altman", amount = 200000, ts = baseNow - 500 },
+        },
+        history = {},
+    }
+
+    local didMig1 = NS.DB:MigrateLegacyFirstNameToFullName("Timbits Glazedover", mockFullNameMkt)
+    AssertTrue("Legacy 'Timbits' migrated to 'Timbits Glazedover' on first claim", didMig1 == true)
+    AssertTrue("Legacy charGold['Timbits'] removed (zero double counting)", mockFullNameMkt.charGold["Timbits"] == nil)
+    AssertEq("Migrated charGold['Timbits Glazedover'] preserved", mockFullNameMkt.charGold["Timbits Glazedover"].current, 1610000)
+    AssertTrue("Legacy charInventory['Timbits'] cleared for clean re-snapshot", mockFullNameMkt.charInventory["Timbits"] == nil)
+    AssertTrue("Legacy ownedAuctions['Timbits'] cleared for clean re-snapshot", mockFullNameMkt.ownedAuctions["Timbits"] == nil)
+    AssertEq("Migrated investment holder -> 'Timbits Glazedover'", mockFullNameMkt.investments[9179].holder, "Timbits Glazedover")
+    AssertEq("Migrated investment byChar -> 'Timbits Glazedover'", mockFullNameMkt.investments[9179].byChar["Timbits Glazedover"].qty, 10)
+    AssertEq("Migrated ledger entry character -> 'Timbits Glazedover'", mockFullNameMkt.ledger[1].character, "Timbits Glazedover")
+    AssertEq("Migrated goldTransfer sender -> 'Timbits Glazedover'", mockFullNameMkt.goldTransfers[1].from, "Timbits Glazedover")
+    AssertTrue("Migrated charGroup member -> 'Timbits Glazedover'", mockFullNameMkt.charGroups["Alts"]["Timbits Glazedover"] == true and mockFullNameMkt.charGroups["Alts"]["Timbits"] == nil)
+
+    -- Second alt with same first name MUST NOT re-migrate or steal data
+    local didMig2 = NS.DB:MigrateLegacyFirstNameToFullName("Timbits Crustader", mockFullNameMkt)
+    AssertTrue("Second 'Timbits' alt ('Timbits Crustader') does not re-migrate", didMig2 == false)
+
+    -- Filtering separates same-first-name alts cleanly
+    local fGlazed = NS.DB:BuildCharacterFilterSet("CHAR:Timbits Glazedover")
+    local fCrust  = NS.DB:BuildCharacterFilterSet("CHAR:Timbits Crustader")
+    AssertTrue("Filter matches Timbits Glazedover exactly", NS.DB:MatchesCharacterFilter("Timbits Glazedover", fGlazed))
+    AssertTrue("Filter excludes Timbits Crustader from Glazedover view", not NS.DB:MatchesCharacterFilter("Timbits Crustader", fGlazed))
+    AssertTrue("Filter matches Timbits Crustader exactly", NS.DB:MatchesCharacterFilter("Timbits Crustader", fCrust))
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then
