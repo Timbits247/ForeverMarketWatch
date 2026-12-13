@@ -18,6 +18,8 @@ local selectedSort = "name_asc"
 local selectedTimeframe = nil
 local selectedChartMode = nil
 local showCraftCostOverlay = true
+local showMatsCards = false
+local showExtraStats = false
 local activeMountHost = nil
 local requestedItemInfo = {}
 local WATCHLIST_ROW_HEIGHT = 42
@@ -703,7 +705,7 @@ local function CreateGroupsPopover()
         statusTxt:SetText("")
         RefreshGroupList()
         self:ClearAllPoints()
-        self:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -4)
+        self:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 4)
         self:SetFrameStrata("FULLSCREEN_DIALOG")
         self:SetFrameLevel(200)
         self:Show()
@@ -846,7 +848,7 @@ local function CreateSettingsPopover()
         CloseAllPopovers()
         RefreshControls()
         self:ClearAllPoints()
-        self:SetPoint("TOPRIGHT", anchor, "BOTTOMRIGHT", 0, -4)
+        self:SetPoint("BOTTOMLEFT", anchor, "TOPLEFT", 0, 4)
         self:SetFrameStrata("FULLSCREEN_DIALOG")
         self:SetFrameLevel(200)
         self:Show()
@@ -1509,34 +1511,67 @@ function UI.GetOrCreateMainView()
     profitsTabBtn:SetScript("OnClick", function() SwitchToPage("PROFITS") end)
 
     ----------------------------------------------------------------------------
-    -- LEFT PANE: Classic AH Category Filters + Search-to-Add + Watchlist Table
+    -- LEFT PANE: Streamlined 2-Row Search & Filter Sidebar + Watchlist Table
     ----------------------------------------------------------------------------
     local leftPane = NS.CreatePanel(marketPage, nil, NS.COLORS.BG_PANEL, NS.COLORS.BORDER, false)
     leftPane:SetPoint("TOPLEFT", marketPage, "TOPLEFT", 0, 0)
     leftPane:SetPoint("BOTTOMLEFT", marketPage, "BOTTOMLEFT", 0, 0)
-    leftPane:SetWidth(312)
+    leftPane:SetWidth(296)
     root._leftPane = leftPane
 
-    -- Row 1: Profession Group Dropdown + Groups Button + Sort Dropdown
-    local groupDropdown = NS.CreateDropdown(leftPane, 118, 22, function(val)
+    -- Row 1: Clean Full-Width Search & Add Bar (Offline Catalog + Bags + Live AH)
+    local addBox, addEB = NS.CreateEditBox(leftPane, 200, 22, "Search item, ID, or Shift-click...")
+    addBox:SetPoint("TOPLEFT", leftPane, "TOPLEFT", 14, -8)
+    root._addEditBox = addEB
+
+    local searchAHBtn = NS.CreateButton(leftPane, "Search", 66, 22, true)
+    searchAHBtn:SetPoint("LEFT", addBox, "RIGHT", 6, 0)
+    root._searchAHBtn = searchAHBtn
+
+    -- Row 2: Compact 3-Dropdown Filter Strip (Category | View Filter | Sort)
+    local groupDropdown = NS.CreateDropdown(leftPane, 100, 22, function(val)
         selectedGroupFilter = val
         if root._scrollFrame then root._scrollFrame:SetVerticalScroll(0) end
         UI.RefreshWatchlist()
         UI.RefreshDetail()
         UI.RefreshActionButtons()
     end)
-    groupDropdown:SetPoint("TOPLEFT", leftPane, "TOPLEFT", 8, -8)
+    groupDropdown:SetPoint("TOPLEFT", leftPane, "TOPLEFT", 8, -36)
     root._groupDropdown = groupDropdown
 
-    local groupsBtn = NS.CreateButton(leftPane, "Groups", 54, 22, false)
-    groupsBtn:SetPoint("LEFT", groupDropdown, "RIGHT", 4, 0)
+    local LOW_FILTER_OPTS = {
+        { value = "NONE",   label = "All Items", shortLabel = "All Items" },
+        { value = "FLIPS",  label = "Hot Flips", shortLabel = "Flips" },
+        { value = "24H",    label = "24h Lows",  shortLabel = "24h Low", syncTf = "1D" },
+        { value = "7D",     label = "7D Lows",   shortLabel = "7D Low",  syncTf = "7D" },
+        { value = "30D",    label = "30D Lows",  shortLabel = "30D Low", syncTf = "30D" },
+        { value = "INVEST", label = "My Stock",  shortLabel = "My Stock" },
+    }
+    local lowFilterDrop = NS.CreateDropdown(leftPane, 88, 22, function(val)
+        selectedLowFilter = val or "NONE"
+        for i = 1, #LOW_FILTER_OPTS do
+            if LOW_FILTER_OPTS[i].value == selectedLowFilter and LOW_FILTER_OPTS[i].syncTf then
+                selectedTimeframe = LOW_FILTER_OPTS[i].syncTf
+                NS.DB:GetSettings().defaultTimeframe = selectedTimeframe
+                break
+            end
+        end
+        if root._scrollFrame then root._scrollFrame:SetVerticalScroll(0) end
+        UI.RefreshWatchlist()
+        UI.RefreshDetail()
+        UI.RefreshActionButtons()
+    end)
+    lowFilterDrop:SetPoint("LEFT", groupDropdown, "RIGHT", 3, 0)
+    lowFilterDrop:SetOptions(LOW_FILTER_OPTS)
+    lowFilterDrop:SetSelected(selectedLowFilter, false)
+    root._lowFilterDrop = lowFilterDrop
 
-    local sortDropdown = NS.CreateDropdown(leftPane, 116, 22, function(val)
+    local sortDropdown = NS.CreateDropdown(leftPane, 86, 22, function(val)
         selectedSort = val
         NS.DB:GetSettings().defaultSort = val
         UI.RefreshWatchlist()
     end)
-    sortDropdown:SetPoint("LEFT", groupsBtn, "RIGHT", 4, 0)
+    sortDropdown:SetPoint("LEFT", lowFilterDrop, "RIGHT", 3, 0)
     root._sortDropdown = sortDropdown
     do
         local sOpts = {}
@@ -1546,19 +1581,6 @@ function UI.GetOrCreateMainView()
         sortDropdown:SetOptions(sOpts)
         sortDropdown:SetSelected(selectedSort, false)
     end
-
-    -- Row 2: Search Items to Add Bar (Offline Catalog + Bags + Live AH Search)
-    local addBox, addEB = NS.CreateEditBox(leftPane, 162, 22, "Search item name or ID...")
-    addBox:SetPoint("TOPLEFT", leftPane, "TOPLEFT", 14, -36)
-    root._addEditBox = addEB
-
-    local searchAHBtn = NS.CreateButton(leftPane, "Search AH", 74, 22, true)
-    searchAHBtn:SetPoint("LEFT", addBox, "RIGHT", 6, 0)
-    root._searchAHBtn = searchAHBtn
-
-    local watchCurrentBtn = NS.CreateButton(leftPane, "+ AH", 44, 22, false)
-    watchCurrentBtn:SetPoint("LEFT", searchAHBtn, "RIGHT", 4, 0)
-    root._watchCurrentBtn = watchCurrentBtn
 
     -- Floating Search Results Popup (shows Catalog / Bags / History / Live AH matches with 1-click +Add)
     local searchPopup = NS.CreatePanel(UIParent, nil, NS.COLORS.BG_DARK, NS.COLORS.BORDER_ACCENT, false)
@@ -1760,15 +1782,6 @@ function UI.GetOrCreateMainView()
         end
     end)
 
-    watchCurrentBtn:SetScript("OnClick", function()
-        local lastID = NS.Scanner:GetLastViewedItemID()
-        if lastID then
-            AddItemAndSelect(lastID)
-        else
-            NS.Print("View an item in the Auction House first, then click '+ AH' to watch it.")
-        end
-    end)
-
     -- Drag-and-drop receiver
     local function TryReceiveDraggedItem()
         if not GetCursorInfo then return false end
@@ -1784,54 +1797,10 @@ function UI.GetOrCreateMainView()
     addEB:SetScript("OnReceiveDrag", TryReceiveDraggedItem)
     addEB:SetScript("OnMouseUp", TryReceiveDraggedItem)
 
-    -- Row 3: Goblin & Dip-Finder Filter Strip (All | Flips | 24h | 7d | 30d | Invest)
-    local lowFilterBar = CreateFrame("Frame", nil, leftPane)
-    lowFilterBar:SetPoint("TOPLEFT", leftPane, "TOPLEFT", 8, -62)
-    lowFilterBar:SetPoint("TOPRIGHT", leftPane, "TOPRIGHT", -8, -62)
-    lowFilterBar:SetHeight(20)
-
-    local lowSpecs = {
-        { id = "NONE",   label = "All",    width = 34 },
-        { id = "FLIPS",  label = "Flips",  width = 46 },
-        { id = "24H",    label = "24hL",   width = 44, syncTf = "1D" },
-        { id = "7D",     label = "7dL",    width = 40, syncTf = "7D" },
-        { id = "30D",    label = "30dL",   width = 44, syncTf = "30D" },
-        { id = "INVEST", label = "Invest", width = 64 },
-    }
-    local lowButtons = {}
-    local prevLowBtn = nil
-    for i = 1, #lowSpecs do
-        local spec = lowSpecs[i]
-        local b = NS.CreateButton(lowFilterBar, spec.label, spec.width, 20, false)
-        if not prevLowBtn then
-            b:SetPoint("LEFT", lowFilterBar, "LEFT", 0, 0)
-        else
-            b:SetPoint("LEFT", prevLowBtn, "RIGHT", 4, 0)
-        end
-        b:SetScript("OnClick", function()
-            if selectedLowFilter == spec.id and spec.id ~= "NONE" then
-                selectedLowFilter = "NONE"
-            else
-                selectedLowFilter = spec.id
-                if spec.syncTf then
-                    selectedTimeframe = spec.syncTf
-                    NS.DB:GetSettings().defaultTimeframe = spec.syncTf
-                end
-            end
-            if root._scrollFrame then root._scrollFrame:SetVerticalScroll(0) end
-            UI.RefreshWatchlist()
-            UI.RefreshDetail()
-            UI.RefreshActionButtons()
-        end)
-        lowButtons[spec.id] = b
-        prevLowBtn = b
-    end
-    root._lowButtons = lowButtons
-
     -- Clickable Classic WoW AH Column Header Bar above Watchlist (Sort A-Z/Z-A, Buyout, 7D)
     local colHeader = NS.CreatePanel(leftPane, nil, NS.COLORS.BG_HEADER, NS.COLORS.BORDER, true)
-    colHeader:SetPoint("TOPLEFT", leftPane, "TOPLEFT", 8, -86)
-    colHeader:SetPoint("TOPRIGHT", leftPane, "TOPRIGHT", -8, -86)
+    colHeader:SetPoint("TOPLEFT", leftPane, "TOPLEFT", 8, -64)
+    colHeader:SetPoint("TOPRIGHT", leftPane, "TOPRIGHT", -8, -64)
     colHeader:SetHeight(20)
 
     local function MakeSortHeader(parentBar, align, width, label, onClick)
@@ -1919,11 +1888,18 @@ function UI.GetOrCreateMainView()
     emptyListText:SetText("No items in this view.\n\nUse the Search box above, drag from bags,\nor click Settings -> Restore Profession Mats.")
     root._emptyListText = emptyListText
 
-    -- Left Pane Footer (Market Scope Badge)
+    -- Left Pane Footer (Item Count + Tidy Groups & Settings Buttons)
+    local settingsBtn = NS.CreateButton(leftPane, "Settings", 58, 20, false)
+    settingsBtn:SetPoint("BOTTOMRIGHT", leftPane, "BOTTOMRIGHT", -8, 5)
+
+    local groupsBtn = NS.CreateButton(leftPane, "Groups", 50, 20, false)
+    groupsBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -4, 0)
+
     local marketFooter = leftPane:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
     marketFooter:SetPoint("BOTTOMLEFT", leftPane, "BOTTOMLEFT", 10, 9)
-    marketFooter:SetPoint("BOTTOMRIGHT", leftPane, "BOTTOMRIGHT", -10, 9)
+    marketFooter:SetPoint("RIGHT", groupsBtn, "LEFT", -6, 0)
     marketFooter:SetJustifyH("LEFT")
+    marketFooter:SetWordWrap(false)
     root._marketFooter = marketFooter
 
     root._scrollFrame = scrollFrame
@@ -1995,39 +1971,32 @@ function UI.GetOrCreateMainView()
     itemDeltaTxt:SetJustifyH("RIGHT")
     root._detailDelta = itemDeltaTxt
 
-    -- 2. Action Toolbar (7 cleanly spaced Classic buttons â€” zero clipping inside AH frame!)
+    -- 2. Streamlined Action Bar (5 clean buttons — generous breathing room!)
     local actionBar = CreateFrame("Frame", nil, rightPane)
     actionBar:SetPoint("TOPLEFT", headerCard, "BOTTOMLEFT", 0, -6)
     actionBar:SetPoint("TOPRIGHT", headerCard, "BOTTOMRIGHT", 0, -6)
     actionBar:SetHeight(24)
     root._actionBar = actionBar
 
-    local scanAllBtn = NS.CreateButton(actionBar, "Scan", 68, 22, true)
-    scanAllBtn:SetPoint("LEFT", actionBar, "LEFT", 0, 0)
-    root._scanAllBtn = scanAllBtn
-
-    local scanItemBtn = NS.CreateButton(actionBar, "Item", 52, 22, false)
-    scanItemBtn:SetPoint("LEFT", scanAllBtn, "RIGHT", 4, 0)
-    root._scanItemBtn = scanItemBtn
-
-    local quickBuyBtn = NS.CreateButton(actionBar, "Buy", 48, 22, false)
-    quickBuyBtn:SetPoint("LEFT", scanItemBtn, "RIGHT", 4, 0)
+    local quickBuyBtn = NS.CreateButton(actionBar, "Buy", 52, 22, true)
+    quickBuyBtn:SetPoint("LEFT", actionBar, "LEFT", 0, 0)
     root._quickBuyBtn = quickBuyBtn
 
-    local settingsBtn = NS.CreateButton(actionBar, "Settings", 62, 22, false)
-    settingsBtn:SetPoint("RIGHT", actionBar, "RIGHT", 0, 0)
+    local investBtn = NS.CreateButton(actionBar, "Invest", 58, 22, false)
+    investBtn:SetPoint("LEFT", quickBuyBtn, "RIGHT", 4, 0)
+    root._investBtn = investBtn
 
-    local targetsBtn = NS.CreateButton(actionBar, "Targets", 58, 22, false)
-    targetsBtn:SetPoint("RIGHT", settingsBtn, "LEFT", -4, 0)
+    local targetsBtn = NS.CreateButton(actionBar, "Targets", 60, 22, false)
+    targetsBtn:SetPoint("LEFT", investBtn, "RIGHT", 4, 0)
     root._targetsBtn = targetsBtn
 
-    local craftsBtn = NS.CreateButton(actionBar, "Crafts", 54, 22, false)
-    craftsBtn:SetPoint("RIGHT", targetsBtn, "LEFT", -4, 0)
+    local craftsBtn = NS.CreateButton(actionBar, "Crafts", 56, 22, false)
+    craftsBtn:SetPoint("LEFT", targetsBtn, "RIGHT", 4, 0)
     root._craftsBtn = craftsBtn
 
-    local investBtn = NS.CreateButton(actionBar, "Invest", 56, 22, true)
-    investBtn:SetPoint("RIGHT", craftsBtn, "LEFT", -4, 0)
-    root._investBtn = investBtn
+    local scanItemBtn = NS.CreateButton(actionBar, "Scan Item", 76, 22, false)
+    scanItemBtn:SetPoint("RIGHT", actionBar, "RIGHT", 0, 0)
+    root._scanItemBtn = scanItemBtn
 
     -- Slim scan progress bar
     local progressBg = NS.CreatePanel(rightPane, nil, NS.COLORS.BG_DARK, NS.COLORS.BORDER, true)
@@ -2076,7 +2045,7 @@ function UI.GetOrCreateMainView()
     end
     root._tfButtons = tfButtons
 
-    local chartModeDropdown = NS.CreateDropdown(chartCtrlBar, 202, 22, function(modeId)
+    local chartModeDropdown = NS.CreateDropdown(chartCtrlBar, 170, 22, function(modeId)
         selectedChartMode = modeId
         NS.DB:GetSettings().defaultChartMode = modeId
         UI.RefreshDetail()
@@ -2089,7 +2058,7 @@ function UI.GetOrCreateMainView()
             table.insert(mOpts, {
                 value = NS.CHART_MODES[i].id,
                 label = NS.CHART_MODES[i].label,
-                shortLabel = NS.CHART_MODES[i].label,
+                shortLabel = NS.CHART_MODES[i].short or NS.CHART_MODES[i].label,
             })
         end
         chartModeDropdown:SetOptions(mOpts)
@@ -2097,25 +2066,30 @@ function UI.GetOrCreateMainView()
     end
     root._chartModeDropdown = chartModeDropdown
 
-    -- 4. Bottom 2-Row Goblin KPI Summary Dashboard (10 metrics: Market + Flipping + Investment)
+    -- 4. Clean 1-Row Summary KPI Footer (expandable to 2 rows via 'More' toggle so chart breathes!)
     local statsStrip = NS.CreatePanel(rightPane, nil, NS.COLORS.BG_CARD, NS.COLORS.BORDER, false)
     statsStrip:SetPoint("BOTTOMLEFT", rightPane, "BOTTOMLEFT", 8, 8)
     statsStrip:SetPoint("BOTTOMRIGHT", rightPane, "BOTTOMRIGHT", -8, 8)
-    statsStrip:SetHeight(72)
+    statsStrip:SetHeight(46)
+    root._statsStrip = statsStrip
+
+    local moreStatsBtn = NS.CreateButton(statsStrip, "More", 46, 20, false)
+    moreStatsBtn:SetPoint("TOPRIGHT", statsStrip, "TOPRIGHT", -6, -13)
+    root._moreStatsBtn = moreStatsBtn
 
     local statRow1Keys = {
-        { id = "low",   title = "Period Low" },
-        { id = "high",  title = "Period High" },
-        { id = "avg7",  title = "7D Avg" },
-        { id = "roi",   title = "Net Flip (5%)" },
-        { id = "swing", title = "7D Swing / Liq" },
+        { id = "low",    title = "Period Low" },
+        { id = "high",   title = "Period High" },
+        { id = "avg7",   title = "7D Avg" },
+        { id = "roi",    title = "Net Flip (5%)" },
+        { id = "invQty", title = "My Position" },
     }
     local statRow2Keys = {
-        { id = "be",      title = "Break-Even" },
-        { id = "wall",    title = "Dip Wall (+10%)" },
-        { id = "supply",  title = "Total Supply" },
-        { id = "invQty",  title = "My Invest" },
-        { id = "invPnl",  title = "Unrealized P&L" },
+        { id = "be",     title = "Break-Even" },
+        { id = "wall",   title = "Dip Wall (+10%)" },
+        { id = "supply", title = "Total Supply" },
+        { id = "swing",  title = "7D Swing / Liq" },
+        { id = "invPnl", title = "Unrealized P&L" },
     }
     root._statValues = {}
     local row1Cols, row2Cols = {}, {}
@@ -2123,6 +2097,13 @@ function UI.GetOrCreateMainView()
     local function BuildStatRow(keys, outCols)
         for i = 1, #keys do
             local col = CreateFrame("Frame", nil, statsStrip)
+            if i > 1 then
+                local div = col:CreateTexture(nil, "BORDER")
+                div:SetPoint("TOPLEFT", col, "TOPLEFT", 0, -4)
+                div:SetPoint("BOTTOMLEFT", col, "BOTTOMLEFT", 0, 4)
+                div:SetWidth(1)
+                div:SetColorTexture(NS.COLORS.BORDER[1], NS.COLORS.BORDER[2], NS.COLORS.BORDER[3], 0.30)
+            end
             local tLbl = col:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
             tLbl:SetPoint("TOP", col, "TOP", 0, -2)
             tLbl:SetText(keys[i].title)
@@ -2141,52 +2122,72 @@ function UI.GetOrCreateMainView()
 
     local rowDivider = statsStrip:CreateTexture(nil, "ARTWORK")
     rowDivider:SetPoint("LEFT", statsStrip, "LEFT", 8, 0)
-    rowDivider:SetPoint("RIGHT", statsStrip, "RIGHT", -8, 0)
+    rowDivider:SetPoint("RIGHT", statsStrip, "RIGHT", -60, 0)
     rowDivider:SetHeight(1)
     rowDivider:SetColorTexture(NS.COLORS.BORDER[1], NS.COLORS.BORDER[2], NS.COLORS.BORDER[3], 0.45)
 
     local function LayoutStatCols()
-        local totalW = statsStrip:GetWidth() or 520
+        statsStrip:SetHeight(showExtraStats and 78 or 44)
+        rowDivider:SetShown(showExtraStats)
+        moreStatsBtn:SetTextLabel(showExtraStats and "Less" or "More")
+        moreStatsBtn:SetActiveState(showExtraStats)
+
+        local totalW = math.max(260, (statsStrip:GetWidth() or 520) - 58)
         local colW = math.max(50, (totalW - 8) / #row1Cols)
         for i = 1, #row1Cols do
             row1Cols[i]:ClearAllPoints()
-            row1Cols[i]:SetPoint("TOPLEFT", statsStrip, "TOPLEFT", 4 + (i - 1) * colW, -4)
-            row1Cols[i]:SetSize(colW, 30)
+            row1Cols[i]:SetPoint("TOPLEFT", statsStrip, "TOPLEFT", 4 + (i - 1) * colW, -6)
+            row1Cols[i]:SetSize(colW, 32)
 
             row2Cols[i]:ClearAllPoints()
-            row2Cols[i]:SetPoint("BOTTOMLEFT", statsStrip, "BOTTOMLEFT", 4 + (i - 1) * colW, 4)
-            row2Cols[i]:SetSize(colW, 30)
+            row2Cols[i]:SetPoint("BOTTOMLEFT", statsStrip, "BOTTOMLEFT", 4 + (i - 1) * colW, 5)
+            row2Cols[i]:SetSize(colW, 32)
+            row2Cols[i]:SetShown(showExtraStats)
         end
     end
     statsStrip:SetScript("OnSizeChanged", LayoutStatCols)
+    moreStatsBtn:SetScript("OnClick", function()
+        showExtraStats = not showExtraStats
+        LayoutStatCols()
+        UI.RefreshDetail()
+    end)
     LayoutStatCols()
 
-    -- 5. Inline Underlying Mats Sparkline Strip (auto-shown whenever a crafted item is selected!)
+    -- 5. Collapsible Craft Cost & Mats Bar (defaults to sleek 24px 1-line summary so Chart stays huge!)
     local matsStrip = NS.CreatePanel(rightPane, nil, NS.COLORS.BG_PANEL, NS.COLORS.BORDER, false)
     matsStrip:SetPoint("BOTTOMLEFT", statsStrip, "TOPLEFT", 0, 6)
     matsStrip:SetPoint("BOTTOMRIGHT", statsStrip, "TOPRIGHT", 0, 6)
-    matsStrip:SetHeight(74)
+    matsStrip:SetHeight(24)
     matsStrip:Hide()
     root._matsStrip = matsStrip
 
-    local matsHdrTxt = matsStrip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    matsHdrTxt:SetPoint("TOPLEFT", 8, -5)
-    matsHdrTxt:SetPoint("TOPRIGHT", -94, -5)
-    matsHdrTxt:SetJustifyH("LEFT")
-    matsHdrTxt:SetWordWrap(false)
-    root._matsHdrTxt = matsHdrTxt
+    local matsToggleBtn = NS.CreateButton(matsStrip, "Mats v", 54, 17, false)
+    matsToggleBtn:SetPoint("TOPRIGHT", -6, -3)
+    matsToggleBtn:SetScript("OnClick", function()
+        showMatsCards = not showMatsCards
+        UI.RefreshDetail()
+    end)
+    root._matsToggleBtn = matsToggleBtn
 
-    local matLineBtn = NS.CreateButton(matsStrip, "Mat Line: ON", 84, 17, false)
-    matLineBtn:SetPoint("TOPRIGHT", -6, -3)
+    local matLineBtn = NS.CreateButton(matsStrip, "Mat Line", 64, 17, false)
+    matLineBtn:SetPoint("RIGHT", matsToggleBtn, "LEFT", -4, 0)
     matLineBtn:SetScript("OnClick", function()
         showCraftCostOverlay = not showCraftCostOverlay
         UI.RefreshDetail()
     end)
     root._matLineBtn = matLineBtn
 
+    local matsHdrTxt = matsStrip:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    matsHdrTxt:SetPoint("TOPLEFT", 8, -5)
+    matsHdrTxt:SetPoint("RIGHT", matLineBtn, "LEFT", -8, 0)
+    matsHdrTxt:SetJustifyH("LEFT")
+    matsHdrTxt:SetWordWrap(false)
+    root._matsHdrTxt = matsHdrTxt
+
     local matsCardsHost = CreateFrame("Frame", nil, matsStrip)
-    matsCardsHost:SetPoint("TOPLEFT", 6, -22)
+    matsCardsHost:SetPoint("TOPLEFT", 6, -24)
     matsCardsHost:SetPoint("BOTTOMRIGHT", -6, 5)
+    matsCardsHost:Hide()
     root._matsCardsHost = matsCardsHost
     root._inlineMatCards = {}
 
@@ -2233,17 +2234,10 @@ function UI.GetOrCreateMainView()
         root._settingsPopover:OpenAt(self)
     end)
 
-    scanAllBtn:SetScript("OnClick", function()
+    scanItemBtn:SetScript("OnClick", function()
         if NS.Scanner:IsScanning() then
             NS.Scanner:StopScan("USER_STOP")
-        else
-            local groupFilter = (selectedGroupFilter ~= "All" and selectedGroupFilter ~= "Alerts Only") and selectedGroupFilter or nil
-            NS.Scanner:StartWatchlistScan(false, groupFilter)
-        end
-    end)
-
-    scanItemBtn:SetScript("OnClick", function()
-        if selectedItemID then
+        elseif selectedItemID then
             NS.Scanner:ScanSingleItem(selectedItemID)
         end
     end)
@@ -2582,15 +2576,13 @@ function UI.RefreshActionButtons()
     local hasSelection = selectedItemID ~= nil and (isWatched or NS.DB:GetItemHistory(selectedItemID) ~= nil)
 
     if scanning then
-        mainView._scanAllBtn:SetTextLabel("Stop")
-        mainView._scanAllBtn:SetEnabledState(true)
+        mainView._scanItemBtn:SetTextLabel("Stop")
+        mainView._scanItemBtn:SetEnabledState(true)
     else
-        local isGroupScoped = (selectedGroupFilter ~= "All" and selectedGroupFilter ~= "ENTIRE_AH" and selectedGroupFilter ~= "Alerts Only")
-        mainView._scanAllBtn:SetTextLabel(isGroupScoped and "Scan Grp" or "Scan All")
-        mainView._scanAllBtn:SetEnabledState(ahOpen and not isDemo)
+        mainView._scanItemBtn:SetTextLabel("Scan Item")
+        mainView._scanItemBtn:SetEnabledState(ahOpen and not isDemo and hasSelection)
     end
 
-    mainView._scanItemBtn:SetEnabledState(ahOpen and not isDemo and hasSelection)
     mainView._quickBuyBtn:SetEnabledState(ahOpen and not isDemo and hasSelection)
     mainView._targetsBtn:SetEnabledState(isWatched)
     mainView._investBtn:SetEnabledState(hasSelection)
@@ -2601,7 +2593,6 @@ function UI.RefreshActionButtons()
         mainView._pinBtn:SetTextLabel(pinned and "Pinned" or "Pin")
         mainView._pinBtn:SetActiveState(pinned)
     end
-    mainView._watchCurrentBtn:SetEnabledState(NS.Scanner:GetLastViewedItemID() ~= nil)
     mainView._searchAHBtn:SetTextLabel(ahOpen and "Search AH" or "Search")
 end
 
@@ -2833,11 +2824,9 @@ end
 function UI.RefreshWatchlist()
     if not mainView then return end
 
-    -- Highlight active Low-filter button
-    if mainView._lowButtons then
-        for id, btn in pairs(mainView._lowButtons) do
-            btn:SetActiveState(id == selectedLowFilter)
-        end
+    -- Sync streamlined View Filter dropdown
+    if mainView._lowFilterDrop then
+        mainView._lowFilterDrop:SetSelected(selectedLowFilter or "NONE", false)
     end
 
     local market = NS.DB:GetActiveMarket()
@@ -3079,19 +3068,10 @@ function UI.RefreshWatchlist()
 
     UI.RenderVisibleWatchlistRows()
 
-    local marketTag = NS.DB:GetActiveMarketKey()
     if NS.DB:IsDemoMode() then
-        mainView._marketFooter:SetText("|cFFFFD100DEMO PREVIEW|r  (" .. #items .. " items)  |  /fmw demo to exit")
-    elseif selectedLowFilter == "INVEST" then
-        local port = NS.DB:GetPortfolioSummary()
-        local clr = (port.unrealizedPnL >= 0) and "|cFF38D972+" or "|cFFF55954"
-        mainView._marketFooter:SetText(string.format("Portfolio: %s  |  P&L: %s%s|r",
-            NS.FormatMoney(port.totalInvested, true), clr, NS.FormatMoney(port.unrealizedPnL, true)
-        ))
+        mainView._marketFooter:SetText("|cFFFFD100DEMO|r (" .. #items .. ")")
     else
-        local apiTs = NS.DB:GetExternalSyncTimestamp()
-        local apiTag = (apiTs > 0) and ("  |  |cFF38D972API: " .. NS.FormatRelativeTime(apiTs) .. "|r") or ""
-        mainView._marketFooter:SetText(string.format("%s (%d)%s", marketTag, #items, apiTag))
+        mainView._marketFooter:SetText(string.format("%d items", #items))
     end
 end
 
@@ -3139,7 +3119,7 @@ function UI.RefreshDetail()
         mainView._matsStrip:Hide()
         mainView._chart:ClearAllPoints()
         mainView._chart:SetPoint("TOPLEFT", mainView._chartCtrlBar, "BOTTOMLEFT", 0, -8)
-        mainView._chart:SetPoint("BOTTOMRIGHT", mainView._matsStrip, "BOTTOMRIGHT", 0, 0)
+        mainView._chart:SetPoint("BOTTOMRIGHT", mainView._statsStrip, "TOPRIGHT", 0, 8)
         mainView._chart:SetData({}, {
             chartMode = selectedChartMode,
             timeframe = selectedTimeframe,
@@ -3232,87 +3212,94 @@ function UI.RefreshDetail()
 
     if craftInfo and #craftInfo.reagents > 0 then
         mainView._matsStrip:Show()
-        mainView._matLineBtn:SetTextLabel(showCraftCostOverlay and "Mat Line: ON" or "Mat Line: OFF")
+        mainView._matsStrip:SetHeight(showMatsCards and 78 or 24)
+        mainView._matsCardsHost:SetShown(showMatsCards)
+        if mainView._matsToggleBtn then
+            mainView._matsToggleBtn:SetTextLabel(showMatsCards and "Mats ^" or "Mats v")
+            mainView._matsToggleBtn:SetActiveState(showMatsCards)
+        end
+        mainView._matLineBtn:SetTextLabel("Mat Line")
         mainView._matLineBtn:SetActiveState(showCraftCostOverlay)
 
         if craftInfo.netProfit ~= nil then
             local aClr = (craftInfo.netProfit > 0) and "|cFF38D972+" or "|cFFF55954"
             mainView._matsHdrTxt:SetText(string.format(
-                "|cFFD078FFMats:|r %s  |  Net(5%%): %s  |  Arb: %s%s (%.0f%%)|r",
+                "|cFFD078FFCraft:|r %s  ·  Arb: %s%s (%.0f%%)|r",
                 NS.FormatMoney(craftInfo.craftCost, true),
-                NS.FormatMoney(craftInfo.netSale, true),
                 aClr, NS.FormatMoney(craftInfo.netProfit, true), craftInfo.marginPct or 0
             ))
         else
-            mainView._matsHdrTxt:SetText("|cFFD078FFUnderlying Mats|r  (Click any mat to open its chart)")
+            mainView._matsHdrTxt:SetText("|cFFD078FFCraftable|r  (Click 'Mats v' for reagents)")
         end
 
-        local host = mainView._matsCardsHost
-        local hostW = math.max(240, host:GetWidth() or 450)
-        local rCount = #craftInfo.reagents
-        local gap = 5
-        local cardW = math.floor((hostW - gap * (rCount - 1)) / rCount)
+        if showMatsCards then
+            local host = mainView._matsCardsHost
+            local hostW = math.max(240, host:GetWidth() or 450)
+            local rCount = #craftInfo.reagents
+            local gap = 5
+            local cardW = math.floor((hostW - gap * (rCount - 1)) / rCount)
 
-        for i = 1, rCount do
-            local rg = craftInfo.reagents[i]
-            local mc = mainView._inlineMatCards[i]
-            if not mc then
-                mc = NS.CreatePanel(host, nil, NS.COLORS.BG_CARD, NS.COLORS.BORDER, true)
-                local btn = CreateFrame("Button", nil, mc)
-                btn:SetAllPoints()
-                local hl = btn:CreateTexture(nil, "HIGHLIGHT")
-                hl:SetAllPoints()
-                hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
-                hl:SetBlendMode("ADD")
-                hl:SetAlpha(0.35)
-                mc.btn = btn
+            for i = 1, rCount do
+                local rg = craftInfo.reagents[i]
+                local mc = mainView._inlineMatCards[i]
+                if not mc then
+                    mc = NS.CreatePanel(host, nil, NS.COLORS.BG_CARD, NS.COLORS.BORDER, true)
+                    local btn = CreateFrame("Button", nil, mc)
+                    btn:SetAllPoints()
+                    local hl = btn:CreateTexture(nil, "HIGHLIGHT")
+                    hl:SetAllPoints()
+                    hl:SetTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight")
+                    hl:SetBlendMode("ADD")
+                    hl:SetAlpha(0.35)
+                    mc.btn = btn
 
-                local ic = mc:CreateTexture(nil, "ARTWORK")
-                ic:SetSize(16, 16)
-                ic:SetPoint("TOPLEFT", 4, -4)
-                ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
-                mc.icon = ic
+                    local ic = mc:CreateTexture(nil, "ARTWORK")
+                    ic:SetSize(16, 16)
+                    ic:SetPoint("TOPLEFT", 4, -4)
+                    ic:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                    mc.icon = ic
 
-                local lbl = mc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-                lbl:SetPoint("LEFT", ic, "RIGHT", 4, 0)
-                lbl:SetPoint("RIGHT", mc, "RIGHT", -4, 0)
-                lbl:SetJustifyH("LEFT")
-                lbl:SetWordWrap(false)
-                mc.lbl = lbl
+                    local lbl = mc:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                    lbl:SetPoint("LEFT", ic, "RIGHT", 4, 0)
+                    lbl:SetPoint("RIGHT", mc, "RIGHT", -4, 0)
+                    lbl:SetJustifyH("LEFT")
+                    lbl:SetWordWrap(false)
+                    mc.lbl = lbl
 
-                local costLbl = mc:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-                costLbl:SetPoint("BOTTOMLEFT", mc, "BOTTOMLEFT", 4, 3)
-                costLbl:SetJustifyH("LEFT")
-                mc.costLbl = costLbl
+                    local costLbl = mc:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+                    costLbl:SetPoint("BOTTOMLEFT", mc, "BOTTOMLEFT", 4, 3)
+                    costLbl:SetJustifyH("LEFT")
+                    mc.costLbl = costLbl
 
-                local sp = NS.Chart.CreateSparkline(mc)
-                sp:SetPoint("BOTTOMRIGHT", mc, "BOTTOMRIGHT", -4, 3)
-                sp:SetSize(64, 20)
-                mc.spark = sp
+                    local sp = NS.Chart.CreateSparkline(mc)
+                    sp:SetPoint("BOTTOMRIGHT", mc, "BOTTOMRIGHT", -4, 3)
+                    sp:SetSize(64, 20)
+                    mc.spark = sp
 
-                mainView._inlineMatCards[i] = mc
+                    mainView._inlineMatCards[i] = mc
+                end
+
+                mc:ClearAllPoints()
+                mc:SetPoint("TOPLEFT", host, "TOPLEFT", (i - 1) * (cardW + gap), 0)
+                mc:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", (i - 1) * (cardW + gap), 0)
+                mc:SetWidth(cardW)
+
+                mc.icon:SetTexture(rg.icon or 134400)
+                local qr, qg, qb = NS.Compat.GetQualityColor(rg.quality)
+                mc.lbl:SetTextColor(qr, qg, qb, 1)
+                mc.lbl:SetText(string.format("%dx %s", rg.qty, rg.name))
+                mc.costLbl:SetText(rg.lineCost and NS.FormatMoney(rg.lineCost, true) or "--")
+                mc.spark:Render(rg.series, rg.dayCtx)
+
+                mc.btn:SetScript("OnClick", function()
+                    UI.SelectItem(rg.itemID)
+                end)
+                mc:Show()
             end
 
-            mc:ClearAllPoints()
-            mc:SetPoint("TOPLEFT", host, "TOPLEFT", (i - 1) * (cardW + gap), 0)
-            mc:SetPoint("BOTTOMLEFT", host, "BOTTOMLEFT", (i - 1) * (cardW + gap), 0)
-            mc:SetWidth(cardW)
-
-            mc.icon:SetTexture(rg.icon or 134400)
-            local qr, qg, qb = NS.Compat.GetQualityColor(rg.quality)
-            mc.lbl:SetTextColor(qr, qg, qb, 1)
-            mc.lbl:SetText(string.format("%dx %s", rg.qty, rg.name))
-            mc.costLbl:SetText(rg.lineCost and NS.FormatMoney(rg.lineCost, true) or "--")
-            mc.spark:Render(rg.series, rg.dayCtx)
-
-            mc.btn:SetScript("OnClick", function()
-                UI.SelectItem(rg.itemID)
-            end)
-            mc:Show()
-        end
-
-        for i = rCount + 1, #mainView._inlineMatCards do
-            mainView._inlineMatCards[i]:Hide()
+            for i = rCount + 1, #mainView._inlineMatCards do
+                mainView._inlineMatCards[i]:Hide()
+            end
         end
 
         mainView._chart:ClearAllPoints()
@@ -3326,7 +3313,7 @@ function UI.RefreshDetail()
         mainView._matsStrip:Hide()
         mainView._chart:ClearAllPoints()
         mainView._chart:SetPoint("TOPLEFT", mainView._chartCtrlBar, "BOTTOMLEFT", 0, -8)
-        mainView._chart:SetPoint("BOTTOMRIGHT", mainView._matsStrip, "BOTTOMRIGHT", 0, 0)
+        mainView._chart:SetPoint("BOTTOMRIGHT", mainView._statsStrip, "TOPRIGHT", 0, 8)
     end
 
     local dayCtx = NS.Analytics.GetDayContext(hist)
