@@ -53,7 +53,7 @@ local CRAFT_ARB_EXTRA_IDS = {
     [20749] = true, -- Brilliant Wizard Oil
 }
 
--- World-drop / leveling-spam consumables & transmutes excluded from Craft Arb
+-- World-drop / leveling-spam consumables, intermediate oils & transmutes excluded from Craft Arb
 local WORLD_DROP_CRAFT_EXCLUDED = {
     [1710]  = true, -- Greater Healing Potion
     [3928]  = true, -- Superior Healing Potion
@@ -66,6 +66,11 @@ local WORLD_DROP_CRAFT_EXCLUDED = {
     [18045] = true, -- Tender Wolf Steak (low-demand stamina food)
     [8949]  = true, -- Elixir of Agility (leveling)
     [3825]  = true, -- Elixir of Fortitude (leveling)
+    [3824]  = true, -- Shadow Oil (intermediate reagent, not direct raid consumable)
+    [3829]  = true, -- Frost Oil (intermediate reagent)
+    [6370]  = true, -- Blackmouth Oil (intermediate reagent)
+    [6371]  = true, -- Fire Oil (intermediate reagent)
+    [13423] = true, -- Stonescale Oil (intermediate reagent)
 }
 
 -- Tier-1 Endgame Raid Staples (Consumables, Essences, Herbs, Enchants & Raid Mats)
@@ -621,8 +626,8 @@ function Advisor:Analyze(opts)
             reason = "No recent AH price found — run a Full Scan before listing."
             shortWhy = "No recent scan"
             priority = 30
-        elseif craftCost and craftCost > 0 and livePrice >= math.floor(craftCost * 1.45) then
-            -- Blow-off top above craft cost (e.g. Elixir of the Sages at 3g vs 1g 10s craft cost!)
+        elseif craftCost and craftCost > 0 and livePrice >= math.floor(craftCost * 1.45) and (not netPnLPct or netPnLPct >= 10) then
+            -- Blow-off top above craft cost (ONLY when actually in profit >= +10% net — never panic-sell underwater!)
             tag = "SELL_NOW"
             exit1 = math.max(1, livePrice - 1)
             listQty = math.max(1, math.floor(realQty * 0.8 + 0.5))
@@ -1023,7 +1028,8 @@ function Advisor:Analyze(opts)
             elseif itemBudget >= math.max(20000, c.livePrice) and c.livePrice > 0 then
                 local maxByBudget = math.floor(itemBudget / c.livePrice)
                 local maxByDepth = math.max(1, c.availQty or maxByBudget)
-                local buyQty = math.min(maxByBudget, maxByDepth)
+                local maxByBags = (c.livePrice < 5000) and 60 or ((c.livePrice < 10000) and 80 or maxByBudget)
+                local buyQty = math.min(maxByBudget, maxByDepth, maxByBags)
                 if buyQty >= 1 then
                     local estSpend = math.floor((buyQty * c.livePrice) + 0.5)
                     if estSpend >= 15000 or c.livePrice >= 15000 then
@@ -1059,7 +1065,7 @@ function Advisor:Analyze(opts)
     if not canBuy then
         stance = "HOLD_CASH"
         if cashScope ~= "ALL" and allAltsCash >= DEFAULT_MIN_TOTAL_CASH then
-            stanceReason = string.format("HOLD CASH — Only %s on hand. Click Char -> All Alts (%s) to deploy.", NS.FormatMoney(totalCash, true), NS.FormatMoney(allAltsCash, true))
+            stanceReason = string.format("HOLD CASH — Only %s on hand. Switch Top Bar -> All Characters (%s) to deploy.", NS.FormatMoney(totalCash, true), NS.FormatMoney(allAltsCash, true))
         else
             stanceReason = string.format("HOLD CASH — Only %s on hand. Keep gold liquid for AH deposits & relisting.", NS.FormatMoney(totalCash, true))
         end

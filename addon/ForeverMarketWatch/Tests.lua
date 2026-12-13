@@ -1121,6 +1121,21 @@ function NS.RunSelfTests()
     })
     AssertEq("Advisor scopes cash to selected CHAR:Timbits Crustader (42g)", advCrust.totalCash, 420000)
 
+    -- v2.10.2: SELL_NOW profit guard (never sell underwater Runn Tum just because raw mat dipped) + bag clutter cap + Shadow Oil excluded
+    mockFullNameMkt.history[18255] = { name = "Runn Tum Tuber", lastScan = baseNow, intraday = { { baseNow, 299, 299, 350, 1000 } } }
+    mockFullNameMkt.history[18254] = { name = "Runn Tum Tuber Surprise", lastScan = baseNow, intraday = { { baseNow, 748, 748, 850, 1000 } } }
+    mockFullNameMkt.investments[18254] = { name = "Runn Tum Tuber Surprise", qty = 160, avgCost = 899, totalCost = 143840, holder = "Timbits Crustader", byChar = { ["Timbits Crustader"] = { qty = 160, avgCost = 899, totalCost = 143840 } } }
+    local advGuard = NS.Advisor:Analyze({
+        marketOverride = mockFullNameMkt,
+        charFilter     = "CHAR:Timbits Crustader",
+        nowOverride    = baseNow,
+    })
+    local rtTag = nil
+    for i = 1, #advGuard.holdingRows do
+        if advGuard.holdingRows[i].itemID == 18254 then rtTag = advGuard.holdingRows[i].tag end
+    end
+    AssertEq("Underwater Runn Tum above crashed mat cost stays HOLD (not SELL_NOW)", rtTag, "HOLD")
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then
