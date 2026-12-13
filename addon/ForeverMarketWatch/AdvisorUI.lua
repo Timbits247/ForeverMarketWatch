@@ -96,7 +96,6 @@ function AdvisorUI.Create(parent, onOpenItem)
     local commoditiesOnly = true
     local minNetROI       = 25
     local reservePct      = 20
-    local cashScope       = "CURRENT" -- "CURRENT", "ALL"
     local lastResult      = nil
     local pendingScanRun  = false
 
@@ -162,7 +161,7 @@ function AdvisorUI.Create(parent, onOpenItem)
         prevBtn = b
     end
 
-    local briefBtn = NS.CreateButton(ctrlBar, "Brief", 44, 22, false)
+    local briefBtn = NS.CreateButton(ctrlBar, "Brief", 48, 22, false)
     briefBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
     briefBtn:SetScript("OnClick", function()
         if not lastResult then frame:RunAnalysis() end
@@ -171,25 +170,20 @@ function AdvisorUI.Create(parent, onOpenItem)
         end
     end)
 
-    local scopeBtn = NS.CreateButton(ctrlBar, "Char", 48, 22, false)
-    scopeBtn:SetPoint("RIGHT", briefBtn, "LEFT", -3, 0)
+    local resBtn = NS.CreateButton(ctrlBar, "Reserve 20%", 80, 22, false)
+    resBtn:SetPoint("RIGHT", briefBtn, "LEFT", -4, 0)
 
-    local resBtn = NS.CreateButton(ctrlBar, "Res 20%", 56, 22, false)
-    resBtn:SetPoint("RIGHT", scopeBtn, "LEFT", -3, 0)
+    local roiBtn = NS.CreateButton(ctrlBar, "ROI 25%", 62, 22, false)
+    roiBtn:SetPoint("RIGHT", resBtn, "LEFT", -4, 0)
 
-    local roiBtn = NS.CreateButton(ctrlBar, "ROI 25%", 56, 22, false)
-    roiBtn:SetPoint("RIGHT", resBtn, "LEFT", -3, 0)
-
-    local commBtn = NS.CreateButton(ctrlBar, "Commodities", 78, 22, false)
-    commBtn:SetPoint("RIGHT", roiBtn, "LEFT", -3, 0)
+    local commBtn = NS.CreateButton(ctrlBar, "Commodities", 84, 22, false)
+    commBtn:SetPoint("RIGHT", roiBtn, "LEFT", -4, 0)
 
     local function UpdateSettingButtons()
         commBtn:SetActiveState(commoditiesOnly)
         commBtn:SetTextLabel(commoditiesOnly and "|cFF38D972Commodities|r" or "All Items")
         roiBtn:SetTextLabel(string.format("ROI %d%%", minNetROI))
-        resBtn:SetTextLabel(string.format("Res %d%%", reservePct))
-        scopeBtn:SetTextLabel((cashScope == "ALL") and "All Alts" or "Char")
-        scopeBtn:SetActiveState(cashScope == "ALL")
+        resBtn:SetTextLabel(string.format("Reserve %d%%", reservePct))
     end
 
     commBtn:SetScript("OnClick", function()
@@ -204,11 +198,6 @@ function AdvisorUI.Create(parent, onOpenItem)
     end)
     resBtn:SetScript("OnClick", function()
         reservePct = NextCycleVal(RES_CYCLE, reservePct)
-        UpdateSettingButtons()
-        frame:RunAnalysis()
-    end)
-    scopeBtn:SetScript("OnClick", function()
-        cashScope = (cashScope == "CURRENT") and "ALL" or "CURRENT"
         UpdateSettingButtons()
         frame:RunAnalysis()
     end)
@@ -236,10 +225,10 @@ function AdvisorUI.Create(parent, onOpenItem)
     end
 
     MakeHdrLabel("Action",       "CENTER", "LEFT",  "LEFT",    8,   56)
-    MakeHdrLabel("Item",         "LEFT",   "LEFT",  "LEFT",   74,  184)
-    MakeHdrLabel("Qty / Gold",   "RIGHT",  "RIGHT", "RIGHT", -428,  88)
-    MakeHdrLabel("Entry -> Exit","LEFT",   "RIGHT", "RIGHT", -226, 190)
-    MakeHdrLabel("Margin / Why", "RIGHT",  "RIGHT", "RIGHT",  -68, 152)
+    MakeHdrLabel("Item",         "LEFT",   "LEFT",  "LEFT",   74,  210)
+    MakeHdrLabel("Qty / Gold",   "RIGHT",  "RIGHT", "RIGHT", -396,  78)
+    MakeHdrLabel("Entry -> Exit","LEFT",   "RIGHT", "RIGHT", -212, 174)
+    MakeHdrLabel("Margin / Why", "RIGHT",  "RIGHT", "RIGHT",  -68, 138)
 
     local scroll = CreateFrame("ScrollFrame", "ForeverMarketWatchAdvisorScroll", tablePanel, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
@@ -314,59 +303,59 @@ function AdvisorUI.Create(parent, onOpenItem)
 
         local nameTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         nameTxt:SetPoint("TOPLEFT", iconBg, "TOPRIGHT", 6, -1)
-        nameTxt:SetPoint("RIGHT", r, "RIGHT", -522, 0)
+        nameTxt:SetPoint("RIGHT", r, "RIGHT", -480, 0)
         nameTxt:SetJustifyH("LEFT")
         nameTxt:SetWordWrap(false)
         r.nameTxt = nameTxt
 
         local subTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         subTxt:SetPoint("BOTTOMLEFT", iconBg, "BOTTOMRIGHT", 6, 1)
-        subTxt:SetPoint("RIGHT", r, "RIGHT", -522, 0)
+        subTxt:SetPoint("RIGHT", r, "RIGHT", -480, 0)
         subTxt:SetJustifyH("LEFT")
         subTxt:SetWordWrap(false)
         r.subTxt = subTxt
 
         -- 3. Qty / Gold (RIGHT-aligned)
         local qtyTop = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        qtyTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -428, -5)
-        qtyTop:SetWidth(88)
+        qtyTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -396, -5)
+        qtyTop:SetWidth(78)
         qtyTop:SetJustifyH("RIGHT")
         qtyTop:SetWordWrap(false)
         r.qtyTop = qtyTop
 
         local qtySub = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        qtySub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -428, 5)
-        qtySub:SetWidth(88)
+        qtySub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -396, 5)
+        qtySub:SetWidth(78)
         qtySub:SetJustifyH("RIGHT")
         qtySub:SetWordWrap(false)
         r.qtySub = qtySub
 
         -- 4. Entry -> Exit Price Plan (LEFT-aligned, wide & clean)
         local priceTop = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        priceTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -226, -5)
-        priceTop:SetWidth(190)
+        priceTop:SetPoint("TOPRIGHT", r, "TOPRIGHT", -212, -5)
+        priceTop:SetWidth(174)
         priceTop:SetJustifyH("LEFT")
         priceTop:SetWordWrap(false)
         r.priceTop = priceTop
 
         local priceSub = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        priceSub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -226, 5)
-        priceSub:SetWidth(190)
+        priceSub:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -212, 5)
+        priceSub:SetWidth(174)
         priceSub:SetJustifyH("LEFT")
         priceSub:SetWordWrap(false)
         r.priceSub = priceSub
 
-        -- 5. Margin % + Crisp 3-Word Signal (RIGHT-aligned, wide so nothing clips)
+        -- 5. Margin % + Crisp 3-Word Signal (RIGHT-aligned)
         local roiTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         roiTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -68, -5)
-        roiTxt:SetWidth(152)
+        roiTxt:SetWidth(138)
         roiTxt:SetJustifyH("RIGHT")
         roiTxt:SetWordWrap(false)
         r.roiTxt = roiTxt
 
         local whyTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         whyTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -68, 5)
-        whyTxt:SetWidth(152)
+        whyTxt:SetWidth(138)
         whyTxt:SetJustifyH("RIGHT")
         whyTxt:SetWordWrap(false)
         r.whyTxt = whyTxt
@@ -417,8 +406,9 @@ function AdvisorUI.Create(parent, onOpenItem)
         elseif res.stance == "HOLD_CASH" then
             verdictTxt:SetText("|cFFFFB84DHOLD CASH|r")
             if (res.totalCash or 0) < 100000 then
-                if cashScope ~= "ALL" and (res.allAltsCash or 0) >= 100000 then
-                    summaryLeft:SetText("Low cash — click |cFFFFD100Char -> All Alts|r (" .. NS.FormatMoney(res.allAltsCash, true) .. ") to deploy.")
+                local activeFilter = (NS.UI and NS.UI.GetCharFilter and NS.UI.GetCharFilter()) or "ALL"
+                if activeFilter ~= "ALL" and (res.allAltsCash or 0) >= 100000 then
+                    summaryLeft:SetText("Low cash — switch Top Bar to |cFFFFD100All Characters|r (" .. NS.FormatMoney(res.allAltsCash, true) .. ") to deploy.")
                 else
                     summaryLeft:SetText("Low cash — save gold for AH deposits.")
                 end
@@ -599,11 +589,13 @@ function AdvisorUI.Create(parent, onOpenItem)
 
     function frame:RunAnalysis()
         if not NS.Advisor or not NS.Advisor.Analyze then return end
+        local globalCharFilter = (NS.UI and NS.UI.GetCharFilter and NS.UI.GetCharFilter()) or "ALL"
         lastResult = NS.Advisor:Analyze({
             commoditiesOnly = commoditiesOnly,
             minNetROI       = minNetROI,
             reservePct      = reservePct,
-            cashScope       = cashScope,
+            charFilter      = globalCharFilter,
+            cashScope       = (globalCharFilter == "ALL") and "ALL" or "CURRENT",
         })
         lastAnalyzedAt = (time and time()) or 0
         self:RenderResult()

@@ -79,8 +79,16 @@ local function CreateGoldChartWidget(parent)
     hudLeft:SetJustifyH("LEFT")
     hudLeft:SetWordWrap(false)
 
+    local seedChartBtn = NS.CreateButton(panel, "Seed Capital", 80, 18, false)
+    seedChartBtn:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -8, -4)
+    panel._seedBtn = seedChartBtn
+
+    local netWorthChartBtn = NS.CreateButton(panel, "+Net Worth", 72, 18, false)
+    netWorthChartBtn:SetPoint("RIGHT", seedChartBtn, "LEFT", -4, 0)
+    panel._netWorthBtn = netWorthChartBtn
+
     local hudRight = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    hudRight:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -10, -7)
+    hudRight:SetPoint("RIGHT", netWorthChartBtn, "LEFT", -8, 0)
     hudRight:SetJustifyH("RIGHT")
     hudRight:SetWordWrap(false)
 
@@ -668,6 +676,13 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     for i = 1, #kpis do
         local col = CreateFrame("Frame", nil, kpiBar)
+        if i > 1 then
+            local div = col:CreateTexture(nil, "BORDER")
+            div:SetPoint("TOPLEFT", col, "TOPLEFT", 0, -9)
+            div:SetPoint("BOTTOMLEFT", col, "BOTTOMLEFT", 0, 9)
+            div:SetWidth(1)
+            div:SetColorTexture(NS.COLORS.BORDER[1], NS.COLORS.BORDER[2], NS.COLORS.BORDER[3], 0.35)
+        end
         local tLbl = col:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         tLbl:SetPoint("TOP", col, "TOP", 0, -7)
         tLbl:SetText(kpis[i].title)
@@ -705,10 +720,10 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     local tfBtns = {}
     local tfDefs = {
-        { key = "TODAY", days = 1,   label = "Today", w = 42 },
-        { key = "7D",    days = 7,   label = "7D",    w = 26 },
-        { key = "30D",   days = 30,  label = "30D",   w = 30 },
-        { key = "ALL",   days = nil, label = "All",   w = 26 },
+        { key = "TODAY", days = 1,   label = "Today", w = 44 },
+        { key = "7D",    days = 7,   label = "7D",    w = 28 },
+        { key = "30D",   days = 30,  label = "30D",   w = 32 },
+        { key = "ALL",   days = nil, label = "All",   w = 28 },
     }
     local prev = nil
     for i = 1, #tfDefs do
@@ -729,15 +744,15 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     local catBtns = {}
     local catDefs = {
-        { id = "ALL",     label = "All",   w = 26 },
-        { id = "FLIP",    label = "Flips", w = 38 },
-        { id = "SHUFFLE", label = "Shuf",  w = 36 },
-        { id = "FARMED",  label = "Farm",  w = 38 },
+        { id = "ALL",     label = "All",      w = 28 },
+        { id = "FLIP",    label = "Flips",    w = 40 },
+        { id = "SHUFFLE", label = "Shuffles", w = 54 },
+        { id = "FARMED",  label = "Farmed",   w = 50 },
     }
     for i = 1, #catDefs do
         local def = catDefs[i]
         local b = NS.CreateButton(ctrlBar, def.label, def.w, 22, false)
-        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 6 or 2, 0)
+        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 8 or 2, 0)
         b:SetScript("OnClick", function()
             categoryFilter = def.id
             frame:Refresh()
@@ -748,13 +763,13 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     local outBtns = {}
     local outDefs = {
-        { id = "WINNERS", label = "Win",  w = 32 },
-        { id = "LOSERS",  label = "Loss", w = 36 },
+        { id = "WINNERS", label = "Winners", w = 54 },
+        { id = "LOSERS",  label = "Losers",  w = 48 },
     }
     for i = 1, #outDefs do
         local def = outDefs[i]
         local b = NS.CreateButton(ctrlBar, def.label, def.w, 22, false)
-        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 6 or 2, 0)
+        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 8 or 2, 0)
         b:SetScript("OnClick", function()
             outcomeFilter = (outcomeFilter == def.id) and "ALL" or def.id
             frame:Refresh()
@@ -763,22 +778,32 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
         prev = b
     end
 
-    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 88, 22, "Search...")
-    searchBox:SetPoint("LEFT", prev, "RIGHT", 6, 0)
+    local chartToggleBtn = NS.CreateButton(ctrlBar, "Hide Chart", 74, 22, false)
+    chartToggleBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
+
+    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 118, 22, "Search item...")
+    searchBox:SetPoint("RIGHT", chartToggleBtn, "LEFT", -6, 0)
     searchEB:HookScript("OnTextChanged", function(self)
         searchText = (self:GetText() or ""):lower():match("^%s*(.-)%s*$")
         frame:Refresh()
     end)
     searchEB:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 
-    local altsBtn = NS.CreateButton(ctrlBar, "Alts", 34, 22, false)
-    altsBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
-    altsBtn:SetScript("OnClick", function(self)
-        if onOpenCharGroups then onOpenCharGroups(self) end
+    ----------------------------------------------------------------------------
+    -- 3. TSM-STYLE GOLD BALANCE CHART PANEL (COLLAPSIBLE, WITH HEADER CONTROLS)
+    ----------------------------------------------------------------------------
+    local goldChart = CreateGoldChartWidget(frame)
+    goldChart:SetPoint("TOPLEFT", ctrlBar, "BOTTOMLEFT", 0, -5)
+    goldChart:SetPoint("TOPRIGHT", ctrlBar, "BOTTOMRIGHT", 0, -5)
+    goldChart:SetHeight(130)
+
+    local netWorthBtn = goldChart._netWorthBtn
+    netWorthBtn:SetScript("OnClick", function()
+        showNetWorthLine = not showNetWorthLine
+        frame:Refresh()
     end)
 
-    local seedBtn = NS.CreateButton(ctrlBar, "Seed", 40, 22, false)
-    seedBtn:SetPoint("RIGHT", altsBtn, "LEFT", -3, 0)
+    local seedBtn = goldChart._seedBtn
     seedBtn:SetScript("OnClick", function(self)
         if not seedPopover then
             seedPopover = CreateSeedCapitalPopover(frame, function()
@@ -792,31 +817,6 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
         end
     end)
 
-    local charDrop = NS.CreateDropdown(ctrlBar, 108, 22, function(val)
-        if NS.UI and NS.UI.SetCharFilter then
-            NS.UI.SetCharFilter(val)
-        end
-    end)
-    charDrop:SetPoint("RIGHT", seedBtn, "LEFT", -3, 0)
-
-    local netWorthBtn = NS.CreateButton(ctrlBar, "+Net", 42, 22, false)
-    netWorthBtn:SetPoint("RIGHT", charDrop, "LEFT", -3, 0)
-    netWorthBtn:SetScript("OnClick", function()
-        showNetWorthLine = not showNetWorthLine
-        frame:Refresh()
-    end)
-
-    local chartToggleBtn = NS.CreateButton(ctrlBar, "Chart", 44, 22, false)
-    chartToggleBtn:SetPoint("RIGHT", netWorthBtn, "LEFT", -3, 0)
-
-    ----------------------------------------------------------------------------
-    -- 3. TSM-STYLE GOLD BALANCE CHART PANEL (COLLAPSIBLE)
-    ----------------------------------------------------------------------------
-    local goldChart = CreateGoldChartWidget(frame)
-    goldChart:SetPoint("TOPLEFT", ctrlBar, "BOTTOMLEFT", 0, -5)
-    goldChart:SetPoint("TOPRIGHT", ctrlBar, "BOTTOMRIGHT", 0, -5)
-    goldChart:SetHeight(128)
-
     ----------------------------------------------------------------------------
     -- 4. PER-ITEM PROFIT ROLLUP TABLE
     ----------------------------------------------------------------------------
@@ -826,6 +826,7 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     local function UpdateChartLayout()
         chartToggleBtn:SetActiveState(showGoldChart)
+        chartToggleBtn:SetTextLabel(showGoldChart and "Hide Chart" or "Show Chart")
         tablePanel:ClearAllPoints()
         if showGoldChart then
             goldChart:Show()
@@ -1051,8 +1052,6 @@ function ProfitsUI.Create(parent, onOpenItem, onOpenCharGroups)
 
         local charFilter = (NS.UI and NS.UI.GetCharFilter and NS.UI.GetCharFilter()) or "ALL"
         local filterOpts = NS.DB:GetCharacterFilterOptions()
-        charDrop:SetOptions(filterOpts)
-        charDrop:SetSelected(charFilter, false)
 
         local scopeLabel = "All Characters"
         for i = 1, #filterOpts do

@@ -47,6 +47,13 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     for i = 1, #kpis do
         local col = CreateFrame("Frame", nil, kpiBar)
+        if i > 1 then
+            local div = col:CreateTexture(nil, "BORDER")
+            div:SetPoint("TOPLEFT", col, "TOPLEFT", 0, -9)
+            div:SetPoint("BOTTOMLEFT", col, "BOTTOMLEFT", 0, 9)
+            div:SetWidth(1)
+            div:SetColorTexture(NS.COLORS.BORDER[1], NS.COLORS.BORDER[2], NS.COLORS.BORDER[3], 0.35)
+        end
         local tLbl = col:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         tLbl:SetPoint("TOP", col, "TOP", 0, -7)
         tLbl:SetText(kpis[i].title)
@@ -108,16 +115,16 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
 
     local typeBtns = {}
     local typeDefs = {
-        { id = "ALL",   label = "All",   w = 26 },
-        { id = "BUY",   label = "Buys",  w = 34 },
-        { id = "CRAFT", label = "Shuf",  w = 34 },
-        { id = "SELL",  label = "Sales", w = 36 },
-        { id = "FEE",   label = "Fees",  w = 34 },
+        { id = "ALL",   label = "All",      w = 30 },
+        { id = "BUY",   label = "Buys",     w = 40 },
+        { id = "CRAFT", label = "Shuffles", w = 58 },
+        { id = "SELL",  label = "Sales",    w = 42 },
+        { id = "FEE",   label = "Fees",     w = 38 },
     }
     for i = 1, #typeDefs do
         local def = typeDefs[i]
         local b = NS.CreateButton(ctrlBar, def.label, def.w, 22, false)
-        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 6 or 2, 0)
+        b:SetPoint("LEFT", prev, "RIGHT", (i == 1) and 8 or 3, 0)
         b:SetScript("OnClick", function()
             selectedType = def.id
             frame:Refresh()
@@ -126,42 +133,13 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
         prev = b
     end
 
-    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 76, 22, "Filter...")
-    searchBox:SetPoint("LEFT", prev, "RIGHT", 5, 0)
+    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 168, 22, "Filter item or alt...")
+    searchBox:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
     searchEB:HookScript("OnTextChanged", function(self)
         searchText = (self:GetText() or ""):lower():match("^%s*(.-)%s*$")
         frame:Refresh()
     end)
     searchEB:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-
-    local charDrop = NS.CreateDropdown(ctrlBar, 114, 22, function(val)
-        if NS.UI and NS.UI.SetCharFilter then
-            NS.UI.SetCharFilter(val)
-        end
-    end)
-    charDrop:SetPoint("LEFT", searchBox, "RIGHT", 6, 0)
-
-    local altsBtn = NS.CreateButton(ctrlBar, "Alts", 34, 22, false)
-    altsBtn:SetPoint("LEFT", charDrop, "RIGHT", 3, 0)
-    altsBtn:SetScript("OnClick", function(self)
-        if onOpenCharGroups then onOpenCharGroups(self) end
-    end)
-
-    local autoTrackBtn = NS.CreateButton(ctrlBar, "Auto: ON", 74, 22, false)
-    autoTrackBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
-    autoTrackBtn:SetScript("OnClick", function()
-        local s = NS.DB:GetSettings()
-        s.autoTrackLedger = not (s.autoTrackLedger ~= false)
-        NS:FireCallback("DATA_UPDATED", nil, "SETTINGS_CHANGED")
-    end)
-
-    local chatBtn = NS.CreateButton(ctrlBar, "Chat: ON", 70, 22, false)
-    chatBtn:SetPoint("RIGHT", autoTrackBtn, "LEFT", -3, 0)
-    chatBtn:SetScript("OnClick", function()
-        local s = NS.DB:GetSettings()
-        s.announceAutoLedger = not (s.announceAutoLedger ~= false)
-        frame:Refresh()
-    end)
 
     ----------------------------------------------------------------------------
     -- 3. LEDGER TRANSACTION TABLE
@@ -184,12 +162,12 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
     end
 
     AddHdr("Time / Type",  "LEFT",  "LEFT",  "LEFT",   8,    82)
-    AddHdr("Item",         "LEFT",  "LEFT",  "LEFT",   94,  160)
-    AddHdr("Qty",          "RIGHT", "RIGHT", "RIGHT", -412,  42)
-    AddHdr("Unit Price",   "RIGHT", "RIGHT", "RIGHT", -314,  92)
-    AddHdr("Total / Net",  "RIGHT", "RIGHT", "RIGHT", -208, 100)
-    AddHdr("Gain / Loss",  "RIGHT", "RIGHT", "RIGHT", -100, 104)
-    AddHdr("Alt",          "RIGHT", "RIGHT", "RIGHT", -22,   74)
+    AddHdr("Item",         "LEFT",  "LEFT",  "LEFT",   94,  156)
+    AddHdr("Qty",          "RIGHT", "RIGHT", "RIGHT", -418,  40)
+    AddHdr("Unit Price",   "RIGHT", "RIGHT", "RIGHT", -330,  84)
+    AddHdr("Total / Net",  "RIGHT", "RIGHT", "RIGHT", -234,  92)
+    AddHdr("Gain / Loss",  "RIGHT", "RIGHT", "RIGHT", -136,  94)
+    AddHdr("Alt",          "RIGHT", "RIGHT", "RIGHT", -22,  110)
 
     local scroll = CreateFrame("ScrollFrame", "ForeverMarketWatchLedgerScroll", tablePanel, "UIPanelScrollFrameTemplate")
     scroll:SetPoint("TOPLEFT", hdr, "BOTTOMLEFT", 0, -4)
@@ -257,64 +235,64 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
 
         local nameTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         nameTxt:SetPoint("TOPLEFT", ic, "TOPRIGHT", 6, -1)
-        nameTxt:SetPoint("RIGHT", r, "RIGHT", -460, 0)
+        nameTxt:SetPoint("RIGHT", r, "RIGHT", -462, 0)
         nameTxt:SetJustifyH("LEFT")
         nameTxt:SetWordWrap(false)
         r.nameTxt = nameTxt
 
         local partyTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         partyTxt:SetPoint("BOTTOMLEFT", ic, "BOTTOMRIGHT", 6, 1)
-        partyTxt:SetPoint("RIGHT", r, "RIGHT", -460, 0)
+        partyTxt:SetPoint("RIGHT", r, "RIGHT", -462, 0)
         partyTxt:SetJustifyH("LEFT")
         partyTxt:SetWordWrap(false)
         r.partyTxt = partyTxt
 
         local qtyTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        qtyTxt:SetPoint("RIGHT", r, "RIGHT", -412, 0)
-        qtyTxt:SetWidth(44)
+        qtyTxt:SetPoint("RIGHT", r, "RIGHT", -418, 0)
+        qtyTxt:SetWidth(42)
         qtyTxt:SetJustifyH("RIGHT")
         r.qtyTxt = qtyTxt
 
         local unitTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        unitTxt:SetPoint("RIGHT", r, "RIGHT", -314, 0)
-        unitTxt:SetWidth(94)
+        unitTxt:SetPoint("RIGHT", r, "RIGHT", -330, 0)
+        unitTxt:SetWidth(84)
         unitTxt:SetJustifyH("RIGHT")
         r.unitTxt = unitTxt
 
         local totalTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        totalTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -208, -5)
-        totalTxt:SetWidth(102)
+        totalTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -234, -5)
+        totalTxt:SetWidth(92)
         totalTxt:SetJustifyH("RIGHT")
         r.totalTxt = totalTxt
 
         local feeTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        feeTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -208, 5)
-        feeTxt:SetWidth(102)
+        feeTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -234, 5)
+        feeTxt:SetWidth(92)
         feeTxt:SetJustifyH("RIGHT")
         r.feeTxt = feeTxt
 
         local gainTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        gainTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -100, -5)
-        gainTxt:SetWidth(104)
+        gainTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -136, -5)
+        gainTxt:SetWidth(94)
         gainTxt:SetJustifyH("RIGHT")
         r.gainTxt = gainTxt
 
         local roiTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        roiTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -100, 5)
-        roiTxt:SetWidth(104)
+        roiTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -136, 5)
+        roiTxt:SetWidth(94)
         roiTxt:SetJustifyH("RIGHT")
         r.roiTxt = roiTxt
 
         local altTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         altTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -22, -5)
-        altTxt:SetWidth(74)
+        altTxt:SetWidth(110)
         altTxt:SetJustifyH("RIGHT")
         altTxt:SetWordWrap(false)
         r.altTxt = altTxt
 
         local srcTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         srcTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -22, 5)
-        srcTxt:SetWidth(74)
+        srcTxt:SetWidth(110)
         srcTxt:SetJustifyH("RIGHT")
         r.srcTxt = srcTxt
 
@@ -344,18 +322,8 @@ function LedgerUI.Create(parent, onOpenItem, onOpenCharGroups)
         for id, btn in pairs(typeBtns) do
             btn:SetActiveState(id == selectedType)
         end
-        local s = NS.DB:GetSettings()
-        local trackingOn = (s.autoTrackLedger ~= false)
-        autoTrackBtn:SetTextLabel("Auto: " .. (trackingOn and "|cFF38D972ON|r" or "|cFFF55954OFF|r"))
-        autoTrackBtn:SetActiveState(trackingOn)
-
-        local chatOn = (s.announceAutoLedger ~= false)
-        chatBtn:SetTextLabel("Chat: " .. (chatOn and "|cFF38D972ON|r" or "|cFFF55954OFF|r"))
-        chatBtn:SetActiveState(chatOn)
 
         local charFilter = (NS.UI and NS.UI.GetCharFilter and NS.UI.GetCharFilter()) or "ALL"
-        charDrop:SetOptions(NS.DB:GetCharacterFilterOptions())
-        charDrop:SetSelected(charFilter, false)
 
         -- 2. Update Top Accounting KPI Banner for selected timeframe & character/group
         local sum = NS.DB:GetLedgerSummary(selectedDays, nil, charFilter)

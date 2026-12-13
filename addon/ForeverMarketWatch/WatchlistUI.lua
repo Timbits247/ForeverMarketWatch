@@ -715,7 +715,7 @@ end
 
 local function CreateSettingsPopover()
     local pop = NS.CreatePanel(UIParent, nil, NS.COLORS.BG_DARK, NS.COLORS.BORDER_ACCENT, false)
-    pop:SetSize(288, 244)
+    pop:SetSize(288, 302)
     pop:SetFrameStrata("FULLSCREEN_DIALOG")
     pop:SetFrameLevel(200)
     pop:EnableMouse(true)
@@ -739,15 +739,21 @@ local function CreateSettingsPopover()
     local passiveBtn = NS.CreateButton(pop, "", 260, 22, false)
     passiveBtn:SetPoint("TOPLEFT", 14, -96)
 
+    local ledgerAutoBtn = NS.CreateButton(pop, "", 260, 22, false)
+    ledgerAutoBtn:SetPoint("TOPLEFT", 14, -124)
+
+    local ledgerChatBtn = NS.CreateButton(pop, "", 260, 22, false)
+    ledgerChatBtn:SetPoint("TOPLEFT", 14, -152)
+
     local seedBtn = NS.CreateButton(pop, "Restore All Profession Materials", 260, 22, false)
-    seedBtn:SetPoint("TOPLEFT", 14, -124)
+    seedBtn:SetPoint("TOPLEFT", 14, -180)
 
     local demoBtn = NS.CreateButton(pop, "", 260, 22, false)
-    demoBtn:SetPoint("TOPLEFT", 14, -152)
+    demoBtn:SetPoint("TOPLEFT", 14, -208)
 
     local tipTxt = pop:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    tipTxt:SetPoint("TOPLEFT", 14, -180)
-    tipTxt:SetPoint("TOPRIGHT", -14, -180)
+    tipTxt:SetPoint("TOPLEFT", 14, -236)
+    tipTxt:SetPoint("TOPRIGHT", -14, -236)
     tipTxt:SetJustifyH("LEFT")
     tipTxt:SetText("Tip: Hourly Cloud API sync keeps prices updated 24/7 with zero AFK scanning.")
 
@@ -764,6 +770,14 @@ local function CreateSettingsPopover()
         passiveBtn:SetTextLabel("Passive Capture: " .. (s.passiveCapture and "|cFF38D972ON|r" or "|cFFF55954OFF|r"))
         passiveBtn:SetActiveState(s.passiveCapture)
 
+        local trackOn = (s.autoTrackLedger ~= false)
+        ledgerAutoBtn:SetTextLabel("Auto-Track AH/Mail Ledger: " .. (trackOn and "|cFF38D972ON|r" or "|cFFF55954OFF|r"))
+        ledgerAutoBtn:SetActiveState(trackOn)
+
+        local chatOn = (s.announceAutoLedger ~= false)
+        ledgerChatBtn:SetTextLabel("Chat Trade Announcements: " .. (chatOn and "|cFF38D972ON|r" or "|cFFF55954OFF|r"))
+        ledgerChatBtn:SetActiveState(chatOn)
+
         local isDemo = NS.DB:IsDemoMode()
         demoBtn:SetTextLabel("90-Day Demo Preview: " .. (isDemo and "|cFFFFD100ACTIVE|r" or "OFF"))
         demoBtn:SetActiveState(isDemo)
@@ -779,6 +793,19 @@ local function CreateSettingsPopover()
     passiveBtn:SetScript("OnClick", function()
         local s = NS.DB:GetSettings()
         s.passiveCapture = not s.passiveCapture
+        RefreshControls()
+    end)
+
+    ledgerAutoBtn:SetScript("OnClick", function()
+        local s = NS.DB:GetSettings()
+        s.autoTrackLedger = not (s.autoTrackLedger ~= false)
+        RefreshControls()
+        NS:FireCallback("DATA_UPDATED", nil, "SETTINGS_CHANGED")
+    end)
+
+    ledgerChatBtn:SetScript("OnClick", function()
+        local s = NS.DB:GetSettings()
+        s.announceAutoLedger = not (s.announceAutoLedger ~= false)
         RefreshControls()
     end)
 
@@ -1357,35 +1384,35 @@ function UI.GetOrCreateMainView()
     topNav:SetPoint("TOPRIGHT", root, "TOPRIGHT", 0, 0)
     topNav:SetHeight(24)
 
-    local dashTabBtn = NS.CreateButton(topNav, "Dashboard", 72, 22, false)
+    local dashTabBtn = NS.CreateButton(topNav, "Dashboard", 68, 22, false)
     dashTabBtn:SetPoint("LEFT", topNav, "LEFT", 0, 0)
     root._dashTabBtn = dashTabBtn
 
-    local marketTabBtn = NS.CreateButton(topNav, "Market & Charts", 98, 22, false)
+    local marketTabBtn = NS.CreateButton(topNav, "Market & Charts", 94, 22, false)
     marketTabBtn:SetPoint("LEFT", dashTabBtn, "RIGHT", 3, 0)
     root._marketTabBtn = marketTabBtn
 
-    local flipTabBtn = NS.CreateButton(topNav, "Flipping", 78, 22, false)
+    local flipTabBtn = NS.CreateButton(topNav, "Flipping", 72, 22, false)
     flipTabBtn:SetPoint("LEFT", marketTabBtn, "RIGHT", 3, 0)
     root._flipTabBtn = flipTabBtn
 
-    local advisorTabBtn = NS.CreateButton(topNav, "Advisor", 64, 22, false)
+    local advisorTabBtn = NS.CreateButton(topNav, "Advisor", 58, 22, false)
     advisorTabBtn:SetPoint("LEFT", flipTabBtn, "RIGHT", 3, 0)
     root._advisorTabBtn = advisorTabBtn
 
-    local invTabBtn = NS.CreateButton(topNav, "Inventory", 66, 22, false)
+    local invTabBtn = NS.CreateButton(topNav, "Inventory", 62, 22, false)
     invTabBtn:SetPoint("LEFT", advisorTabBtn, "RIGHT", 3, 0)
     root._invTabBtn = invTabBtn
 
-    local ledgerTabBtn = NS.CreateButton(topNav, "Ledger", 54, 22, false)
+    local ledgerTabBtn = NS.CreateButton(topNav, "Ledger", 50, 22, false)
     ledgerTabBtn:SetPoint("LEFT", invTabBtn, "RIGHT", 3, 0)
     root._ledgerTabBtn = ledgerTabBtn
 
-    local profitsTabBtn = NS.CreateButton(topNav, "Profits", 54, 22, false)
+    local profitsTabBtn = NS.CreateButton(topNav, "Profits", 50, 22, false)
     profitsTabBtn:SetPoint("LEFT", ledgerTabBtn, "RIGHT", 3, 0)
     root._profitsTabBtn = profitsTabBtn
 
-    local fullScanBtn = NS.CreateButton(topNav, "Scan Now", 82, 22, true)
+    local fullScanBtn = NS.CreateButton(topNav, "Scan Now", 80, 22, true)
     fullScanBtn:SetPoint("RIGHT", topNav, "RIGHT", -2, 0)
     fullScanBtn:SetScript("OnClick", function()
         if NS.Scanner and NS.Scanner.StartFullScan then
@@ -1394,9 +1421,25 @@ function UI.GetOrCreateMainView()
     end)
     root._fullScanBtn = fullScanBtn
 
+    -- Global Character / Alt Group Filter (applies cleanly across Dashboard, Advisor, Inventory, Ledger & Profits)
+    local globalAltsBtn = NS.CreateButton(topNav, "Alts", 34, 22, false)
+    globalAltsBtn:SetPoint("RIGHT", fullScanBtn, "LEFT", -4, 0)
+    globalAltsBtn:SetScript("OnClick", function(self)
+        if root._charGroupsPopover then
+            root._charGroupsPopover:OpenAt(self)
+        end
+    end)
+    root._globalAltsBtn = globalAltsBtn
+
+    local globalCharDrop = NS.CreateDropdown(topNav, 134, 22, function(val)
+        UI.SetCharFilter(val)
+    end)
+    globalCharDrop:SetPoint("RIGHT", globalAltsBtn, "LEFT", -3, 0)
+    root._globalCharDrop = globalCharDrop
+
     local navStatusTxt = topNav:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-    navStatusTxt:SetPoint("LEFT", profitsTabBtn, "RIGHT", 8, 0)
-    navStatusTxt:SetPoint("RIGHT", fullScanBtn, "LEFT", -8, 0)
+    navStatusTxt:SetPoint("LEFT", profitsTabBtn, "RIGHT", 6, 0)
+    navStatusTxt:SetPoint("RIGHT", globalCharDrop, "LEFT", -6, 0)
     navStatusTxt:SetJustifyH("RIGHT")
     navStatusTxt:SetWordWrap(false)
     root._navStatusTxt = navStatusTxt
@@ -3316,18 +3359,23 @@ function UI.RefreshAll()
         end
     end
 
-    -- Update top status bar & Full Scan button
+    -- Update global Top Nav Character Filter, Full Scan button & compact sync status
     UI.RefreshFullScanButton()
+    if mainView._globalCharDrop and NS.DB and NS.DB.GetCharacterFilterOptions then
+        mainView._globalCharDrop:SetOptions(NS.DB:GetCharacterFilterOptions())
+        mainView._globalCharDrop:SetSelected(selectedCharFilter or "ALL", false)
+    end
     if mainView._navStatusTxt then
         local syncTs, syncLabel = NS.DB:GetLatestSyncInfo()
         local apiTag
         if syncTs > 0 then
-            apiTag = "|cFF38D972" .. syncLabel .. " " .. NS.FormatRelativeTime(syncTs) .. "|r"
+            local shortLbl = (syncLabel == "Live Scan") and "Scan" or syncLabel
+            apiTag = "|cFF38D972" .. shortLbl .. " " .. NS.FormatRelativeTime(syncTs) .. "|r"
         else
             apiTag = "Local"
         end
         local modeTag = NS.DB:IsDemoMode() and "|cFFFFD100DEMO|r · " or ""
-        mainView._navStatusTxt:SetText(modeTag .. NS.DB:GetActiveMarketKey() .. " · " .. apiTag)
+        mainView._navStatusTxt:SetText(modeTag .. apiTag)
     end
 
     if selectedPage == "DASHBOARD" then
@@ -3368,6 +3416,14 @@ end
 
 function UI.SetCharFilter(val)
     selectedCharFilter = (type(val) == "string" and val ~= "") and val or "ALL"
+    if mainView and mainView._advisorPage and selectedPage == "ADVISOR" then
+        if mainView._globalCharDrop and NS.DB and NS.DB.GetCharacterFilterOptions then
+            mainView._globalCharDrop:SetOptions(NS.DB:GetCharacterFilterOptions())
+            mainView._globalCharDrop:SetSelected(selectedCharFilter, false)
+        end
+        mainView._advisorPage:Refresh(true)
+        return
+    end
     UI.RefreshAll()
 end
 

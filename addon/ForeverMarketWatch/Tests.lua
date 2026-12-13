@@ -1112,6 +1112,15 @@ function NS.RunSelfTests()
     AssertTrue("Filter excludes Timbits Crustader from Glazedover view", not NS.DB:MatchesCharacterFilter("Timbits Crustader", fGlazed))
     AssertTrue("Filter matches Timbits Crustader exactly", NS.DB:MatchesCharacterFilter("Timbits Crustader", fCrust))
 
+    -- v2.10.0: Advisor respects global CHAR:<Name> filter for cash lookup
+    mockFullNameMkt.charGold["Timbits Crustader"] = { current = 420000, history = {} }
+    local advCrust = NS.Advisor:Analyze({
+        marketOverride = mockFullNameMkt,
+        charFilter     = "CHAR:Timbits Crustader",
+        nowOverride    = baseNow,
+    })
+    AssertEq("Advisor scopes cash to selected CHAR:Timbits Crustader (42g)", advCrust.totalCash, 420000)
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then

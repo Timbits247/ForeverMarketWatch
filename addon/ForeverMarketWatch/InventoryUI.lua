@@ -60,6 +60,13 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
 
     for i = 1, #kpis do
         local col = CreateFrame("Frame", nil, kpiBar)
+        if i > 1 then
+            local div = col:CreateTexture(nil, "BORDER")
+            div:SetPoint("TOPLEFT", col, "TOPLEFT", 0, -9)
+            div:SetPoint("BOTTOMLEFT", col, "BOTTOMLEFT", 0, 9)
+            div:SetWidth(1)
+            div:SetColorTexture(NS.COLORS.BORDER[1], NS.COLORS.BORDER[2], NS.COLORS.BORDER[3], 0.35)
+        end
         local tLbl = col:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         tLbl:SetPoint("TOP", col, "TOP", 0, -7)
         tLbl:SetText(kpis[i].title)
@@ -120,29 +127,16 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
         prevBtn = b
     end
 
-    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 96, 22, "Filter item...")
-    searchBox:SetPoint("LEFT", prevBtn, "RIGHT", 6, 0)
+    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 156, 22, "Filter item...")
+    searchBox:SetPoint("LEFT", prevBtn, "RIGHT", 8, 0)
     searchEB:HookScript("OnTextChanged", function(self)
         searchText = (self:GetText() or ""):lower():match("^%s*(.-)%s*$")
         frame:Refresh()
     end)
     searchEB:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 
-    local altsBtn = NS.CreateButton(ctrlBar, "Alts", 32, 22, false)
-    altsBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
-    altsBtn:SetScript("OnClick", function(self)
-        if onOpenCharGroups then onOpenCharGroups(self) end
-    end)
-
-    local charDrop = NS.CreateDropdown(ctrlBar, 108, 22, function(val)
-        if NS.UI and NS.UI.SetCharFilter then
-            NS.UI.SetCharFilter(val)
-        end
-    end)
-    charDrop:SetPoint("RIGHT", altsBtn, "LEFT", -3, 0)
-
-    local checkUndercutBtn = NS.CreateButton(ctrlBar, "Undercuts", 72, 22, true)
-    checkUndercutBtn:SetPoint("RIGHT", charDrop, "LEFT", -4, 0)
+    local checkUndercutBtn = NS.CreateButton(ctrlBar, "Undercuts", 78, 22, true)
+    checkUndercutBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
     checkUndercutBtn:SetScript("OnClick", function()
         stockFilter = "AUCTIONS"
         if NS.Scanner and NS.Scanner.ScanMyAuctions then
@@ -151,7 +145,7 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
         frame:Refresh()
     end)
 
-    local syncBagsBtn = NS.CreateButton(ctrlBar, "Sync Stock", 74, 22, false)
+    local syncBagsBtn = NS.CreateButton(ctrlBar, "Sync Stock", 78, 22, false)
     syncBagsBtn:SetPoint("RIGHT", checkUndercutBtn, "LEFT", -4, 0)
     syncBagsBtn:SetScript("OnClick", function()
         local res = NS.DB:SyncStockWithBagsAndAH()
@@ -206,12 +200,12 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
     end
 
     local hdrBtns = {
-        MakeSortHeader("Item / Where",   "name",  "LEFT",  "LEFT",  "LEFT",   8,    180),
-        MakeSortHeader("Qty / Real",     "qty",   "RIGHT", "RIGHT", "RIGHT", -464,   64),
-        MakeSortHeader("Avg Buy",        "cost",  "RIGHT", "RIGHT", "RIGHT", -374,   86),
-        MakeSortHeader("Break-Even",     "be",    "RIGHT", "RIGHT", "RIGHT", -280,   86),
-        MakeSortHeader("AH Price",       "mkt",   "RIGHT", "RIGHT", "RIGHT", -186,   86),
-        MakeSortHeader("Unrealized P&L", "pnl",   "RIGHT", "RIGHT", "RIGHT", -82,    98),
+        MakeSortHeader("Item / Where",   "name",  "LEFT",  "LEFT",  "LEFT",   8,    204),
+        MakeSortHeader("Qty / Real",     "qty",   "RIGHT", "RIGHT", "RIGHT", -436,   64),
+        MakeSortHeader("Avg Buy",        "cost",  "RIGHT", "RIGHT", "RIGHT", -352,   80),
+        MakeSortHeader("Break-Even",     "be",    "RIGHT", "RIGHT", "RIGHT", -268,   80),
+        MakeSortHeader("AH Price",       "mkt",   "RIGHT", "RIGHT", "RIGHT", -184,   80),
+        MakeSortHeader("Unrealized P&L", "pnl",   "RIGHT", "RIGHT", "RIGHT", -82,    96),
     }
 
     local scroll = CreateFrame("ScrollFrame", "ForeverMarketWatchInvScroll", tablePanel, "UIPanelScrollFrameTemplate")
@@ -267,57 +261,57 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
 
         local nameTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         nameTxt:SetPoint("TOPLEFT", iconBg, "TOPRIGHT", 6, -1)
-        nameTxt:SetPoint("RIGHT", r, "RIGHT", -532, 0)
+        nameTxt:SetPoint("RIGHT", r, "RIGHT", -504, 0)
         nameTxt:SetJustifyH("LEFT")
         nameTxt:SetWordWrap(false)
         r.nameTxt = nameTxt
 
         local subTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         subTxt:SetPoint("BOTTOMLEFT", iconBg, "BOTTOMRIGHT", 6, 1)
-        subTxt:SetPoint("RIGHT", r, "RIGHT", -532, 0)
+        subTxt:SetPoint("RIGHT", r, "RIGHT", -504, 0)
         subTxt:SetJustifyH("LEFT")
         subTxt:SetWordWrap(false)
         r.subTxt = subTxt
 
         local qtyTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        qtyTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -464, -5)
+        qtyTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -436, -5)
         qtyTxt:SetWidth(64)
         qtyTxt:SetJustifyH("RIGHT")
         r.qtyTxt = qtyTxt
 
         local bagTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
-        bagTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -464, 5)
-        bagTxt:SetWidth(68)
+        bagTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -436, 5)
+        bagTxt:SetWidth(66)
         bagTxt:SetJustifyH("RIGHT")
         r.bagTxt = bagTxt
 
         local costTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        costTxt:SetPoint("RIGHT", r, "RIGHT", -374, 0)
-        costTxt:SetWidth(90)
+        costTxt:SetPoint("RIGHT", r, "RIGHT", -352, 0)
+        costTxt:SetWidth(82)
         costTxt:SetJustifyH("RIGHT")
         r.costTxt = costTxt
 
         local beTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        beTxt:SetPoint("RIGHT", r, "RIGHT", -280, 0)
-        beTxt:SetWidth(90)
+        beTxt:SetPoint("RIGHT", r, "RIGHT", -268, 0)
+        beTxt:SetWidth(82)
         beTxt:SetJustifyH("RIGHT")
         r.beTxt = beTxt
 
         local mktTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-        mktTxt:SetPoint("RIGHT", r, "RIGHT", -186, 0)
-        mktTxt:SetWidth(90)
+        mktTxt:SetPoint("RIGHT", r, "RIGHT", -184, 0)
+        mktTxt:SetWidth(82)
         mktTxt:SetJustifyH("RIGHT")
         r.mktTxt = mktTxt
 
         local pnlTxt = r:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         pnlTxt:SetPoint("TOPRIGHT", r, "TOPRIGHT", -82, -5)
-        pnlTxt:SetWidth(98)
+        pnlTxt:SetWidth(96)
         pnlTxt:SetJustifyH("RIGHT")
         r.pnlTxt = pnlTxt
 
         local pnlPctTxt = r:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         pnlPctTxt:SetPoint("BOTTOMRIGHT", r, "BOTTOMRIGHT", -82, 5)
-        pnlPctTxt:SetWidth(98)
+        pnlPctTxt:SetWidth(96)
         pnlPctTxt:SetJustifyH("RIGHT")
         r.pnlPctTxt = pnlPctTxt
 
@@ -350,8 +344,6 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
         end
 
         local charFilter = (NS.UI and NS.UI.GetCharFilter and NS.UI.GetCharFilter()) or "ALL"
-        charDrop:SetOptions(NS.DB:GetCharacterFilterOptions())
-        charDrop:SetSelected(charFilter, false)
 
         local ownedList, ownedMeta = NS.DB:GetOwnedAuctionsView(charFilter)
         if ownedMeta and ownedMeta.undercutCount > 0 then

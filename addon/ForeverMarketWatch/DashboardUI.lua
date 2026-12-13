@@ -65,17 +65,24 @@ function Dashboard.Create(parent, onOpenItem)
     portBar:SetHeight(50)
 
     local portKpis = {
+        { id = "cash",     title = "Cash on Hand" },
         { id = "invested", title = "Invested" },
         { id = "netVal",   title = "Est. Net Value" },
         { id = "unreal",   title = "Unrealized P&L" },
         { id = "realized", title = "Booked Profit" },
-        { id = "status",   title = "Active / Sync" },
     }
     local portCols = {}
     frame._portValues = {}
 
     for i = 1, #portKpis do
         local col = CreateFrame("Frame", nil, portBar)
+        if i > 1 then
+            local div = col:CreateTexture(nil, "BORDER")
+            div:SetPoint("TOPLEFT", col, "TOPLEFT", 0, -9)
+            div:SetPoint("BOTTOMLEFT", col, "BOTTOMLEFT", 0, 9)
+            div:SetWidth(1)
+            div:SetColorTexture(NS.COLORS.BORDER[1], NS.COLORS.BORDER[2], NS.COLORS.BORDER[3], 0.35)
+        end
         local tLbl = col:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
         tLbl:SetPoint("TOP", col, "TOP", 0, -7)
         tLbl:SetText(portKpis[i].title)
@@ -460,18 +467,18 @@ function Dashboard.Create(parent, onOpenItem)
     ----------------------------------------------------------------------------
 
     function frame:Refresh()
-        -- 1. Account-Wide Portfolio Summary
-        local port = NS.DB:GetPortfolioSummary()
+        -- 1. Portfolio Summary (respects global Top Nav Character Filter!)
+        local charFilter = (NS.UI and NS.UI.GetCharFilter and NS.UI.GetCharFilter()) or "ALL"
+        local port = NS.DB:GetPortfolioSummary(charFilter)
+        local goldInfo = NS.DB and NS.DB.GetGoldHistorySummary and NS.DB:GetGoldHistorySummary({ charFilter = charFilter }) or nil
+        local cashCopper = (goldInfo and goldInfo.currentTotal) or 0
+        self._portValues.cash:SetText("|cFFFFD100" .. NS.FormatMoney(cashCopper, true) .. "|r")
         self._portValues.invested:SetText(NS.FormatMoney(port.totalInvested, true))
         self._portValues.netVal:SetText(NS.FormatMoney(port.estNetValue, true))
 
         local uPctStr = (port.totalInvested > 0) and (" (" .. NS.FormatSignedPct((port.unrealizedPnL / port.totalInvested) * 100, 1) .. ")") or ""
         self._portValues.unreal:SetText(NS.FormatSignedMoney(port.unrealizedPnL, true) .. uPctStr)
         self._portValues.realized:SetText(NS.FormatSignedMoney(port.realizedProfit, true))
-
-        local apiTs = NS.DB:GetExternalSyncTimestamp()
-        local apiTxt = (apiTs > 0) and ("|cFF38D972" .. NS.FormatRelativeTime(apiTs) .. "|r") or "Local"
-        self._portValues.status:SetText(string.format("%d Active · %s", port.activePositions, apiTxt))
 
         -- 2. Partition Pinned Items by Profession Category + Unpinned Holdings
         local pinnedOnlyIDs = NS.DB:GetDashboardPinnedIDs(true)

@@ -448,39 +448,56 @@ function Advisor.ComputeRecipeCraftCost(productID, market, refTs, statsCache)
     return unitCraft, topReagentName
 end
 
-local function GetAvailableCash(market, cashScope, cashOverride)
+local function GetAvailableCash(market, cashScope, cashOverride, charFilter)
     if type(cashOverride) == "number" then
         return math.max(0, math.floor(cashOverride + 0.5))
     end
-    if cashScope == "ALL" then
+    local me = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
+    local meLower = me:lower()
+
+    -- Support global Character / Group filters (ALL, CHAR:<Name>, GRP:<Group>)
+    local isAllScope = (cashScope == "ALL") or (charFilter == "ALL")
+    local filterSet = nil
+    if (not isAllScope) and type(charFilter) == "string" and charFilter ~= "" then
+        if NS.DB and NS.DB.BuildCharacterFilterSet then
+            filterSet = NS.DB:BuildCharacterFilterSet(charFilter)
+        else
+            local clean = (charFilter:sub(1, 5) == "CHAR:") and charFilter:sub(6) or charFilter
+            filterSet = { [clean:lower()] = true }
+        end
+    end
+
+    if isAllScope or filterSet then
         local sum = 0
-        local me = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
-        local meLower = me:lower()
         local countedMe = false
         for ch, rec in pairs(market.charGold or {}) do
             if type(rec) == "table" then
-                if meLower ~= "" and ch:lower() == meLower and GetMoney then
-                    local liveM = tonumber(GetMoney()) or 0
-                    sum = sum + ((liveM > 0) and liveM or (tonumber(rec.current) or 0))
-                    countedMe = true
-                else
-                    sum = sum + (tonumber(rec.current) or 0)
+                local chLower = ch:lower()
+                local include = isAllScope or (filterSet and filterSet[chLower] == true)
+                if include then
+                    if meLower ~= "" and chLower == meLower and GetMoney then
+                        local liveM = tonumber(GetMoney()) or 0
+                        sum = sum + ((liveM > 0) and liveM or (tonumber(rec.current) or 0))
+                        countedMe = true
+                    else
+                        sum = sum + (tonumber(rec.current) or 0)
+                    end
                 end
             end
         end
-        if not countedMe and GetMoney then
+        if not countedMe and meLower ~= "" and GetMoney and (isAllScope or (filterSet and filterSet[meLower] == true)) then
             sum = sum + (tonumber(GetMoney()) or 0)
         end
         return math.max(0, math.floor(sum + 0.5))
     end
+
     if GetMoney then
         local m = tonumber(GetMoney()) or 0
         if m > 0 then return math.floor(m + 0.5) end
     end
-    local me = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
     if me ~= "" and type(market.charGold) == "table" then
         for ch, rec in pairs(market.charGold) do
-            if ch:lower() == me:lower() and type(rec) == "table" then
+            if ch:lower() == meLower and type(rec) == "table" then
                 return math.max(0, math.floor((tonumber(rec.current) or 0) + 0.5))
             end
         end
@@ -499,9 +516,9 @@ function Advisor:Analyze(opts)
     local reservePct = tonumber(opts.reservePct) or 20
     local cashScope = opts.cashScope or "CURRENT"
     local meDefault = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
-    local charFilter = opts.charFilter or ((meDefault ~= "") and meDefault or "ALL")
-    if cashScope == "ALL" and not opts.charFilter then
-        charFilter = "ALL"
+    local charFilter = opts.charFilter or ((cashScope == "ALL") and "ALL" or ((meDefault ~= "") and meDefault or "ALL"))
+    if charFilter == "ALL" then
+        cashScope = "ALL"
     end
 
     -- Determine latest scan reference timestamp
@@ -522,8 +539,8 @@ function Advisor:Analyze(opts)
     local scanAgeSec = math.max(0, nowTs - maxScanTs)
 
     -- Cash & capital-preservation budget math
-    local totalCash = GetAvailableCash(market, cashScope, opts.cashOverride)
-    local allAltsCash = (cashScope == "ALL") and totalCash or GetAvailableCash(market, "ALL", opts.cashOverride)
+    local totalCash = GetAvailableCash(market, cashScope, opts.cashOverride, charFilter)
+    local allAltsCash = (cashScope == "ALL") and totalCash or GetAvailableCash(market, "ALL", opts.cashOverride, "ALL")
     local reserveCash = math.max(DEFAULT_MIN_CASH_FLOOR, math.floor((totalCash * (reservePct / 100)) + 0.5))
     if reserveCash > totalCash then reserveCash = totalCash end
     local deployableCash = math.max(0, totalCash - reserveCash)
