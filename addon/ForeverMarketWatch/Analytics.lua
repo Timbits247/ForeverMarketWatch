@@ -771,7 +771,8 @@ function Analytics.GetItemSummary(watchEntry, itemHist, timeframe, nowTs)
     for i = 1, #series do
         local p = series[i]
         if not periodLow or p.min < periodLow then periodLow = p.min end
-        if not periodHigh or p.max > periodHigh then periodHigh = p.max end
+        -- Use highest floor buyout (p.min) instead of raw p.max so single 4,000g troll listings don't corrupt Period High
+        if not periodHigh or p.min > periodHigh then periodHigh = p.min end
         periodSum = periodSum + p.min
     end
     local periodAvg = (#series > 0) and math.floor((periodSum / #series) + 0.5) or nil

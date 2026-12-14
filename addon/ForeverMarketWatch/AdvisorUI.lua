@@ -412,6 +412,8 @@ function AdvisorUI.Create(parent, onOpenItem)
                 else
                     summaryLeft:SetText("Low cash — save gold for AH deposits.")
                 end
+            elseif (res.blockedBySpikeCount or 0) > 0 then
+                summaryLeft:SetText(string.format("Market spiked — |cFFFFD100%d|r setup(s) blocked by anti-chase guard. Wait for a dip.", res.blockedBySpikeCount))
             else
                 summaryLeft:SetText(string.format("0 plays pass >=%d%% net ROI & safety checks.", minNetROI))
             end
@@ -455,6 +457,8 @@ function AdvisorUI.Create(parent, onOpenItem)
                 emptyTxt:SetText("No active inventory positions for this character.")
             elseif viewMode == "QUICK" then
                 emptyTxt:SetText("No instant wall-gap flips right now — check |cFFFFD100Buy List|r or hold cash.")
+            elseif (res.blockedBySpikeCount or 0) > 0 then
+                emptyTxt:SetText(string.format("|cFFFFB84DHOLD CASH — MARKET SPIKED|r\n\n%d craft/dip setup(s) were blocked because prices or supply are currently spiked.\nWait for a dip instead of chasing the top.", res.blockedBySpikeCount))
             else
                 emptyTxt:SetText("|cFFFFB84DHOLD CASH|r\n\nNo items meet your >= " .. tostring(minNetROI) .. "% ROI & safety filters right now.")
             end

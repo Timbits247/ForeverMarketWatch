@@ -404,17 +404,21 @@ function Advisor.ComputeHistoryStats(hist, refTs)
     }
 end
 
--- Computes live replacement craft cost using real buyable reagent floors.
+-- Computes replacement craft cost using real buyable reagent floors,
+-- smoothed against 3-day median reagent prices so 1-hour raid-night herb spikes
+-- cannot fabricate fake craft-arbitrage buys.
 function Advisor.ComputeRecipeCraftCost(productID, market, refTs, statsCache)
     if not NS.Arbitrage or type(NS.Arbitrage.BY_PRODUCT) ~= "table" then return nil, nil end
     local rec = NS.Arbitrage.BY_PRODUCT[productID]
     if type(rec) ~= "table" or type(rec.reagents) ~= "table" then return nil, nil end
 
-    local totalCost = 0
+    local totalLiveCost = 0
+    local totalMed3Cost = 0
     local topReagentName, topReagentCost = nil, 0
     -- Alchemy crystal vial baseline (50c) when not explicitly in reagents
     if rec.profession == "Alchemy" then
-        totalCost = totalCost + 50
+        totalLiveCost = totalLiveCost + 50
+        totalMed3Cost = totalMed3Cost + 50
     end
 
     for i = 1, #rec.reagents do
@@ -423,9 +427,11 @@ function Advisor.ComputeRecipeCraftCost(productID, market, refTs, statsCache)
         local rqty = reg[2] or 1
         local fixedVendor = reg[3]
         local unitPrice = 0
+        local med3Price = 0
 
         if fixedVendor and fixedVendor > 0 then
             unitPrice = (NS.DB and NS.DB.GetVendorPrice and NS.DB:GetVendorPrice(rid, market)) or fixedVendor
+            med3Price = unitPrice
         else
             local rHist = market.history and market.history[rid]
             local rSt = statsCache and statsCache[rid]
@@ -434,13 +440,15 @@ function Advisor.ComputeRecipeCraftCost(productID, market, refTs, statsCache)
                 if statsCache then statsCache[rid] = rSt end
             end
             unitPrice = (rSt and rSt.realFloor) or 0
+            med3Price = (rSt and rSt.med3 and rSt.med3 > 0) and rSt.med3 or unitPrice
         end
 
         if unitPrice <= 0 then
             return nil, nil
         end
         local lineCost = unitPrice * rqty
-        totalCost = totalCost + lineCost
+        totalLiveCost = totalLiveCost + lineCost
+        totalMed3Cost = totalMed3Cost + (med3Price * rqty)
         if lineCost > topReagentCost and not fixedVendor then
             topReagentCost = lineCost
             local rHist = market.history and market.history[rid]
@@ -449,8 +457,11 @@ function Advisor.ComputeRecipeCraftCost(productID, market, refTs, statsCache)
     end
 
     local outQty = math.max(1, tonumber(rec.productQty) or 1)
-    local unitCraft = math.floor((totalCost / outQty) + 0.5)
-    return unitCraft, topReagentName
+    local liveCraft = math.floor((totalLiveCost / outQty) + 0.5)
+    local med3Craft = math.floor((totalMed3Cost / outQty) + 0.5)
+    -- Cap craft valuation at +15% above 3D median reagent cost to smooth out brief raid-night spikes
+    local unitCraft = (med3Craft > 0) and math.min(liveCraft, math.floor((med3Craft * 1.15) + 0.5)) or liveCraft
+    return unitCraft, topReagentName, liveCraft, med3Craft
 end
 
 local function GetAvailableCash(market, cashScope, cashOverride, charFilter)
@@ -797,9 +808,15 @@ function Advisor:Analyze(opts)
 
     local scanCandidates = true -- Always rank market setups (even in low-cash Watch Mode so user can decide whether to mail alt gold!)
     local evalDeployable = canBuy and deployableCash or 400000 -- 40g reference ticket when browsing under low cash
+    local blockedBySpikeCount = 0
+    -- 300g+ bankroll scaling: skip low-ticket bag clutter (<35s) and prioritize high gold-per-slot staples (>=1g50s)
+    local highBankroll = (totalCash >= 3000000)
+    local minUnitCraft = highBankroll and 3500 or 1000
+    local minUnitDip   = highBankroll and 3500 or 1500
 
     if scanCandidates then
-        -- Strategy A: Craft-Cost Arbitrage (Finished raid consumables trading >= minNetROI below craft cost)
+        -- Strategy A: Craft-Cost Arbitrage (Finished raid consumables trading >= minNetROI below smoothed craft cost,
+        -- strictly gated by anti-chase & anti-supply-flood checks so we never buy spiked tops!)
         if NS.Arbitrage and type(NS.Arbitrage.RECIPES) == "table" then
             for i = 1, #NS.Arbitrage.RECIPES do
                 local rec = NS.Arbitrage.RECIPES[i]
@@ -808,9 +825,9 @@ function Advisor:Analyze(opts)
                 local hist = market.history and market.history[id]
                 local st = eligibleProf and GetStats(id) or nil
                 local isRaidCore = (RAID_CORE_IDS[id] == true)
-                -- Exclude world-drop leveling pots & require real >= 10s unit value (no 4s stack-bloat clutter!)
+                -- Exclude world-drop leveling pots & require real unit value (10s standard / 35s at 300g+ bankroll)
                 -- Non-raid-core recipes need strong depth (>= 50u) so obscure crafts never crowd out raid staples.
-                if eligibleProf and (not WORLD_DROP_CRAFT_EXCLUDED[id]) and st and st.realFloor >= 1000 and st.qty >= (isRaidCore and 15 or 50) and (maxScanTs - st.lastScan) <= 86400 then
+                if eligibleProf and (not WORLD_DROP_CRAFT_EXCLUDED[id]) and st and st.realFloor >= minUnitCraft and st.qty >= (isRaidCore and 15 or 50) and (maxScanTs - st.lastScan) <= 86400 then
                     local craftCost, topMat = Advisor.ComputeRecipeCraftCost(id, market, maxScanTs, statsCache)
                     -- Mathematical world-drop guard: if 7D median has NEVER even traded within 35% of craft cost,
                     -- supply is mob-dropped / skill-up spam and will NOT converge to craft cost!
@@ -818,39 +835,55 @@ function Advisor:Analyze(opts)
                     if craftCost and craftCost > st.realFloor and realisticFloor then
                         local netToCraft = (((craftCost * (1 - cutRate)) - st.realFloor) / st.realFloor) * 100
                         if netToCraft >= minNetROI then
-                            local name, icon, quality = ResolveItemMeta(id, hist, nil)
-                            local entryMax = math.floor((st.realFloor * 1.04) + 0.5)
-                            local realisticCap = math.max(st.realFloor * 2.0, (st.med7 or st.realFloor) * 2.1)
-                            local exit2 = math.floor(math.min(craftCost * 0.95, realisticCap) + 0.5)
-                            local exit1 = math.floor(st.realFloor + ((exit2 - st.realFloor) * 0.58) + 0.5)
-                            local raidBonus = isRaidCore and 35 or 0
-                            local thinBookBonus = (st.qty <= 600) and 22 or ((st.qty >= 2500 and (not st.d24q or st.d24q > -15)) and -20 or 0)
-                            local supBonus = (st.d24q and st.d24q <= -20) and 22 or ((st.d24q and st.d24q >= 40) and -15 or 0)
-                            local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
-                            local matStr = topMat and (" (" .. topMat .. " spiked)") or ""
-                            local score = 105 + raidBonus + math.min(65, netToCraft) + thinBookBonus + supBonus
-                            local shortSup = (st.d24q and st.d24q <= -15)
-                                and string.format(" · %d%% qty", math.floor(st.d24q + 0.5))
-                                or ((st.qty <= 600) and " · Thin" or "")
-                            RegisterCandidate({
-                                kind         = "BUY",
-                                tag          = "CRAFT_ARB",
-                                itemID       = id,
-                                name         = name,
-                                icon         = icon,
-                                quality      = quality,
-                                entryPrice   = entryMax,
-                                livePrice    = st.realFloor,
-                                exit1        = exit1,
-                                exit2        = exit2,
-                                netROI       = netToCraft,
-                                availQty     = math.max(st.cheapQty or 0, math.min(st.qty, 40)),
-                                actionShort  = string.format("BUY -> Ladder %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true)),
-                                actionDetail = string.format("Buy <= %s · Hold/Ladder 24h", NS.FormatMoney(entryMax, true)),
-                                reason       = string.format("+%d%% net below craft cost (%s)%s%s.", math.floor(netToCraft + 0.5), NS.FormatMoney(craftCost, true), matStr, supStr),
-                                shortWhy     = "Craft " .. NS.FormatMoney(craftCost, true) .. shortSup,
-                                score        = score,
-                            })
+                            -- Hard Anti-Chase & Anti-Supply-Flood Gates:
+                            -- Never buy a potion that is already above recent medians, surging in 24h price,
+                            -- or getting flooded with +40% supply (e.g. Sunday raid-night peaks).
+                            local notChasing3D   = (not st.med3 or st.med3 <= 0) or (st.realFloor <= st.med3 * 1.03)
+                            local notChasing7D   = (not st.med7 or st.med7 <= 0) or (st.realFloor <= st.med7 * 1.08)
+                            local notChasing24h  = (not st.d24p) or (st.d24p < 15)
+                            local notSupplyFlood = (not st.d24q) or (st.d24q < 40)
+                            local notGrowingWall = not (st.qty >= 2500 and st.d24q and st.d24q >= 10)
+                            if not (notChasing3D and notChasing7D and notChasing24h and notSupplyFlood and notGrowingWall) then
+                                blockedBySpikeCount = blockedBySpikeCount + 1
+                            else
+                                local name, icon, quality = ResolveItemMeta(id, hist, nil)
+                                local entryMax = math.floor((st.realFloor * 1.04) + 0.5)
+                                local realisticCap = math.max(st.realFloor * 2.0, (st.med7 or st.realFloor) * 2.1)
+                                local exit2 = math.floor(math.min(craftCost * 0.95, realisticCap) + 0.5)
+                                local exit1 = math.floor(st.realFloor + ((exit2 - st.realFloor) * 0.58) + 0.5)
+                                local raidBonus = isRaidCore and 35 or 0
+                                local ticketBonus = (highBankroll and st.realFloor >= 15000) and 18 or 0
+                                local thinBookBonus = (st.qty <= 600) and 22 or ((st.qty >= 2500 and (not st.d24q or st.d24q > -15)) and -20 or 0)
+                                local supBonus = (st.d24q and st.d24q <= -20) and 22 or 0
+                                local vs7dPct = (st.med7 and st.med7 > 0) and math.floor((((st.realFloor - st.med7) / st.med7) * 100) + 0.5) or nil
+                                local dipNote = (vs7dPct and vs7dPct <= -8) and string.format(" · %d%% vs 7D", vs7dPct) or ""
+                                local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
+                                local matStr = topMat and (" (" .. topMat .. ")") or ""
+                                local score = 105 + raidBonus + ticketBonus + math.min(65, netToCraft) + thinBookBonus + supBonus
+                                local shortSup = (st.d24q and st.d24q <= -15)
+                                    and string.format(" · %d%% qty", math.floor(st.d24q + 0.5))
+                                    or ((vs7dPct and vs7dPct <= -8) and string.format(" · %d%% vs 7D", vs7dPct)
+                                        or ((st.qty <= 600) and " · Thin" or ""))
+                                RegisterCandidate({
+                                    kind         = "BUY",
+                                    tag          = "CRAFT_ARB",
+                                    itemID       = id,
+                                    name         = name,
+                                    icon         = icon,
+                                    quality      = quality,
+                                    entryPrice   = entryMax,
+                                    livePrice    = st.realFloor,
+                                    exit1        = exit1,
+                                    exit2        = exit2,
+                                    netROI       = netToCraft,
+                                    availQty     = math.max(st.cheapQty or 0, math.min(st.qty, 40)),
+                                    actionShort  = string.format("BUY -> Ladder %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true)),
+                                    actionDetail = string.format("Buy <= %s · Hold/Ladder 24h", NS.FormatMoney(entryMax, true)),
+                                    reason       = string.format("+%d%% net below craft cost (%s)%s%s%s.", math.floor(netToCraft + 0.5), NS.FormatMoney(craftCost, true), matStr, dipNote, supStr),
+                                    shortWhy     = "Craft " .. NS.FormatMoney(craftCost, true) .. shortSup,
+                                    score        = score,
+                                })
+                            end
                         end
                     end
                 end
@@ -880,48 +913,53 @@ function Advisor:Analyze(opts)
                             local name, icon, quality, maxStack = ResolveItemMeta(itemID, hist, nil, false)
                             if (not commoditiesOnly) or Advisor.IsPureCommodity(itemID, name, maxStack, st.qty) then
                         local isRaidCore = (RAID_CORE_IDS[itemID] == true)
-                        -- Strategy B: Mean-Reversion Dip Buy (with Falling-Knife, Supply-Flood & Overpriced-Craft guards!)
-                        if st.realFloor >= 1500 and st.qty >= 20 and st.med7 > 0 and st.med3 > 0 then
+                        -- Strategy B: Mean-Reversion Dip Buy (with Falling-Knife, Tight Supply-Flood & Overpriced-Craft guards!)
+                        if st.realFloor >= minUnitDip and st.qty >= 20 and st.med7 > 0 and st.med3 > 0 then
                             local notFallingKnife = (st.med3 / st.med7) >= 0.65
-                            local notSupplyFlood = not (st.d24q and st.d24q >= 150 and st.d24p and st.d24p <= -10)
+                            local notSupplyFlood = (not st.d24q) or (st.d24q < 50)
                             local dipCraft = Advisor.ComputeRecipeCraftCost(itemID, market, maxScanTs, statsCache)
                             local notWayOverCraft = (not dipCraft) or (dipCraft <= 0) or (st.realFloor <= dipCraft * 1.45)
-                            if notFallingKnife and notSupplyFlood and notWayOverCraft then
+                            if notFallingKnife and notWayOverCraft then
                                 local net3 = (((st.med3 * (1 - cutRate)) - st.realFloor) / st.realFloor) * 100
                                 local net7 = (((st.med7 * (1 - cutRate)) - st.realFloor) / st.realFloor) * 100
                                 if net3 >= minNetROI and net7 >= minNetROI then
-                                    local entryMax = math.floor((st.realFloor * 1.04) + 0.5)
-                                    local exit1 = math.floor((st.med3 * 0.92) + 0.5)
-                                    local exit2 = math.floor((math.max(st.med3, st.med7) * 0.98) + 0.5)
-                                    if exit2 <= exit1 then exit2 = math.floor((exit1 * 1.12) + 0.5) end
-                                    local shockBonus = (st.d24q and st.d24q <= -20) and 24 or ((st.d24q and st.d24q >= 50) and -25 or 0)
-                                    local raidBonus = isRaidCore and 48 or ((GetKnownCommodityIDs()[itemID]) and 20 or 0)
-                                    local thinBookBonus = (st.qty <= 500) and 18 or ((st.qty >= 2500 and (not st.d24q or st.d24q > -15)) and -15 or 0)
-                                    local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
-                                    local dipPct = math.floor((math.abs((st.realFloor - st.med7) / st.med7) * 100) + 0.5)
-                                    local score = 75 + raidBonus + math.min(55, math.min(net3, net7)) + thinBookBonus + shockBonus
-                                    local shortWhyDip = (st.d24q and st.d24q <= -15)
-                                        and string.format("-%d%% vs 7D · %d%% qty", dipPct, math.floor(st.d24q + 0.5))
-                                        or string.format("-%d%% vs 7D (%s)", dipPct, NS.FormatMoney(st.med7, true))
-                                    RegisterCandidate({
-                                        kind         = "BUY",
-                                        tag          = "DIP_BUY",
-                                        itemID       = itemID,
-                                        name         = name,
-                                        icon         = icon,
-                                        quality      = quality,
-                                        entryPrice   = entryMax,
-                                        livePrice    = st.realFloor,
-                                        exit1        = exit1,
-                                        exit2        = exit2,
-                                        netROI       = math.min(net3, net7),
-                                        availQty     = math.max(st.cheapQty or 0, math.min(st.qty, 30)),
-                                        actionShort  = string.format("BUY -> Ladder %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true)),
-                                        actionDetail = string.format("Buy <= %s · Target 3D/7D rebound", NS.FormatMoney(entryMax, true)),
-                                        reason       = string.format("-%d%% below 7D Med (%s) · 3D stable (%s)%s.", dipPct, NS.FormatMoney(st.med7, true), NS.FormatMoney(st.med3, true), supStr),
-                                        shortWhy     = shortWhyDip,
-                                        score        = score,
-                                    })
+                                    if not notSupplyFlood then
+                                        blockedBySpikeCount = blockedBySpikeCount + 1
+                                    else
+                                        local entryMax = math.floor((st.realFloor * 1.04) + 0.5)
+                                        local exit1 = math.floor((st.med3 * 0.92) + 0.5)
+                                        local exit2 = math.floor((math.max(st.med3, st.med7) * 0.98) + 0.5)
+                                        if exit2 <= exit1 then exit2 = math.floor((exit1 * 1.12) + 0.5) end
+                                        local shockBonus = (st.d24q and st.d24q <= -20) and 24 or 0
+                                        local raidBonus = isRaidCore and 48 or ((GetKnownCommodityIDs()[itemID]) and 20 or 0)
+                                        local ticketBonus = (highBankroll and st.realFloor >= 15000) and 18 or 0
+                                        local thinBookBonus = (st.qty <= 500) and 18 or ((st.qty >= 2500 and (not st.d24q or st.d24q > -15)) and -15 or 0)
+                                        local supStr = (st.d24q and st.d24q <= -15) and string.format(" · Supply %d%% (24h)", math.floor(st.d24q + 0.5)) or ""
+                                        local dipPct = math.floor((math.abs((st.realFloor - st.med7) / st.med7) * 100) + 0.5)
+                                        local score = 75 + raidBonus + ticketBonus + math.min(55, math.min(net3, net7)) + thinBookBonus + shockBonus
+                                        local shortWhyDip = (st.d24q and st.d24q <= -15)
+                                            and string.format("-%d%% vs 7D · %d%% qty", dipPct, math.floor(st.d24q + 0.5))
+                                            or string.format("-%d%% vs 7D (%s)", dipPct, NS.FormatMoney(st.med7, true))
+                                        RegisterCandidate({
+                                            kind         = "BUY",
+                                            tag          = "DIP_BUY",
+                                            itemID       = itemID,
+                                            name         = name,
+                                            icon         = icon,
+                                            quality      = quality,
+                                            entryPrice   = entryMax,
+                                            livePrice    = st.realFloor,
+                                            exit1        = exit1,
+                                            exit2        = exit2,
+                                            netROI       = math.min(net3, net7),
+                                            availQty     = math.max(st.cheapQty or 0, math.min(st.qty, 30)),
+                                            actionShort  = string.format("BUY -> Ladder %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true)),
+                                            actionDetail = string.format("Buy <= %s · Target 3D/7D rebound", NS.FormatMoney(entryMax, true)),
+                                            reason       = string.format("-%d%% below 7D Med (%s) · 3D stable (%s)%s.", dipPct, NS.FormatMoney(st.med7, true), NS.FormatMoney(st.med3, true), supStr),
+                                            shortWhy     = shortWhyDip,
+                                            score        = score,
+                                        })
+                                    end
                                 end
                             end
                         end
@@ -1071,7 +1109,14 @@ function Advisor:Analyze(opts)
         end
     elseif #buyRows == 0 then
         stance = "HOLD_CASH"
-        stanceReason = string.format("HOLD CASH — No items pass your >= %d%% net ROI & safety filters right now. Don't force a weak trade!", minNetROI)
+        if blockedBySpikeCount > 0 then
+            stanceReason = string.format(
+                "HOLD CASH — Market is spiked (%d setup(s) blocked by anti-chase/supply guards). Wait for a dip!",
+                blockedBySpikeCount
+            )
+        else
+            stanceReason = string.format("HOLD CASH — No items pass your >= %d%% net ROI & safety filters right now. Don't force a weak trade!", minNetROI)
+        end
     else
         stance = "DEPLOY"
         stanceReason = string.format(
@@ -1084,22 +1129,23 @@ function Advisor:Analyze(opts)
     end
 
     return {
-        analyzedAt      = nowTs,
-        scanTs          = maxScanTs,
-        scanAgeSec      = scanAgeSec,
-        totalCash       = totalCash,
-        allAltsCash     = allAltsCash,
-        reserveCash     = reserveCash,
-        deployableCash  = deployableCash,
-        allocatedTotal  = allocatedTotal,
-        stance          = stance,
-        stanceReason    = stanceReason,
-        buyRows         = buyRows,
-        watchBuyRows    = watchBuyRows,
-        quickRows       = quickRows,
-        holdingRows     = holdingRows,
-        sellAlertCount  = sellAlertCount,
-        options         = {
+        analyzedAt          = nowTs,
+        scanTs              = maxScanTs,
+        scanAgeSec          = scanAgeSec,
+        totalCash           = totalCash,
+        allAltsCash         = allAltsCash,
+        reserveCash         = reserveCash,
+        deployableCash      = deployableCash,
+        allocatedTotal      = allocatedTotal,
+        stance              = stance,
+        stanceReason        = stanceReason,
+        buyRows             = buyRows,
+        watchBuyRows        = watchBuyRows,
+        quickRows           = quickRows,
+        holdingRows         = holdingRows,
+        sellAlertCount      = sellAlertCount,
+        blockedBySpikeCount = blockedBySpikeCount,
+        options             = {
             commoditiesOnly = commoditiesOnly,
             minNetROI       = minNetROI,
             reservePct      = reservePct,
@@ -1125,7 +1171,11 @@ function Advisor:BuildCopyableBrief(result)
 
     table.insert(lines, "\n[BUY PLAYS]")
     if #(result.buyRows or {}) == 0 then
-        table.insert(lines, "  None passed strict filters (HOLD CASH).")
+        if (result.blockedBySpikeCount or 0) > 0 then
+            table.insert(lines, string.format("  None — %d setup(s) blocked by anti-chase/supply guards (HOLD CASH).", result.blockedBySpikeCount))
+        else
+            table.insert(lines, "  None passed strict filters (HOLD CASH).")
+        end
     else
         for i = 1, #result.buyRows do
             local r = result.buyRows[i]

@@ -1136,6 +1136,99 @@ function NS.RunSelfTests()
     end
     AssertEq("Underwater Runn Tum above crashed mat cost stays HOLD (not SELL_NOW)", rtTag, "HOLD")
 
+    -- 30. v2.11.0 Advisor Trust Guards (Anti-Chase, Anti-Supply-Flood, Herb Smoothing, 300g+ Bankroll Scaling) & Period High Outlier Fix
+    do
+        local function MakePtsV211(count, basePrice, latestPrice, baseQty, latestQty)
+            local pts = {}
+            for i = 1, count do
+                local age = (count - i) * 14400 -- 4h steps (~3.2 days)
+                local p = (i == count) and latestPrice or basePrice
+                local q = (i == count) and latestQty or baseQty
+                table.insert(pts, { baseNow - age, p, p, p * 2, q })
+            end
+            return pts
+        end
+
+        -- 30a. Herb-spike smoothing: 1-hour Dreamfoil spike (50s -> 1g 20s) capped at +15% above 3D median craft cost
+        local smoothMkt = {
+            lastFullScan = baseNow,
+            history = {
+                [13463] = { name = "Dreamfoil", lastScan = baseNow, intraday = MakePtsV211(20, 5000, 12000, 800, 600) },
+                [13467] = { name = "Icecap",    lastScan = baseNow, intraday = MakePtsV211(20, 4000, 4000,  800, 800) },
+            },
+        }
+        local effCraft, _, liveCraft, med3Craft = NS.Advisor.ComputeRecipeCraftCost(13444, smoothMkt, baseNow, {})
+        AssertEq("Raw live craft reflects 1h herb spike (4g 40s 50c)", liveCraft, 44050)
+        AssertEq("3D median craft reflects stable herbs (2g 30s 50c)", med3Craft, 23050)
+        AssertEq("Smoothed craft cost capped at +15% over 3D median (2g 65s 08c)", effCraft, 26508)
+
+        -- 30b. Anti-chase guard: Major Mana Potion spiked to 2g 60s vs 2g 10s 3D median MUST be blocked -> HOLD_CASH
+        local spikedMkt = {
+            lastFullScan = baseNow,
+            history = {
+                [13463] = { name = "Dreamfoil", lastScan = baseNow, intraday = MakePtsV211(20, 8000, 8000, 800, 800) },
+                [13467] = { name = "Icecap",    lastScan = baseNow, intraday = MakePtsV211(20, 6500, 6500, 800, 800) },
+                [13444] = {
+                    name = "Major Mana Potion", lastScan = baseNow,
+                    intraday = MakePtsV211(20, 21000, 26000, 500, 750), -- +24% vs 3D median & +50% qty surge
+                    orderBook = { updatedAt = baseNow, tiers = { { 26000, 80 }, { 27500, 200 } }, wallQty = 80, wallCost = 2080000, nextPrice = 27500 },
+                },
+            },
+            investments = {},
+            charInventory = {},
+            ownedAuctions = {},
+            charGold = { ["Investor Altman"] = { current = 3500000 } },
+            charGroups = {},
+        }
+        local spikedRes = NS.Advisor:Analyze({
+            marketOverride = spikedMkt,
+            cashOverride   = 3500000,
+            nowOverride    = baseNow,
+            minNetROI      = 25,
+            commoditiesOnly = true,
+        })
+        AssertEq("Spiked Major Mana Potion blocked -> HOLD_CASH stance", spikedRes.stance, "HOLD_CASH")
+        AssertEq("Spiked Major Mana Potion returns 0 buy plays", #spikedRes.buyRows, 0)
+        AssertTrue("blockedBySpikeCount >= 1 when anti-chase blocks setup", (spikedRes.blockedBySpikeCount or 0) >= 1)
+        AssertTrue("Stance reason explicitly warns Market is spiked", type(spikedRes.stanceReason) == "string" and spikedRes.stanceReason:find("Market is spiked", 1, true) ~= nil)
+
+        -- 30c. 300g+ Bankroll Scaling: <35s low-ticket potion accepted at 100g, skipped at 350g
+        local bankrollMkt = {
+            lastFullScan = baseNow,
+            history = {
+                [8838]  = { name = "Sungrass",       lastScan = baseNow, intraday = MakePtsV211(20, 1200, 1200, 1000, 1000) },
+                [13423] = { name = "Stonescale Oil", lastScan = baseNow, intraday = MakePtsV211(20, 1200, 1200, 1000, 1000) },
+                [13445] = {
+                    name = "Elixir of Greater Defense", lastScan = baseNow,
+                    intraday = MakePtsV211(20, 2200, 2000, 400, 300), -- steady 20s (<35s) vs 36s 50c craft
+                    orderBook = { updatedAt = baseNow, tiers = { { 2000, 60 }, { 2400, 100 } }, wallQty = 60, wallCost = 120000, nextPrice = 2400 },
+                },
+            },
+            investments = {},
+            charInventory = {},
+            ownedAuctions = {},
+            charGold = { ["Investor Altman"] = { current = 1000000 } },
+            charGroups = {},
+        }
+        local lowBankRes = NS.Advisor:Analyze({ marketOverride = bankrollMkt, cashOverride = 1000000, nowOverride = baseNow, minNetROI = 25 })
+        local highBankRes = NS.Advisor:Analyze({ marketOverride = bankrollMkt, cashOverride = 3500000, nowOverride = baseNow, minNetROI = 25 })
+        AssertEq("100g bankroll accepts 20s craft arb", #lowBankRes.buyRows, 1)
+        AssertEq("350g bankroll skips <35s low-ticket clutter", #highBankRes.buyRows, 0)
+
+        -- 30d. Period High ignores single troll 4,179g max listing and reports highest floor buyout
+        local trollHist = {
+            name = "Major Mana Potion",
+            lastScan = baseNow,
+            intraday = {
+                { baseNow - 7200, 21000, 22000, 41791700, 2000 },
+                { baseNow - 3600, 23268, 24000, 41791700, 2100 },
+            },
+            daily = {},
+        }
+        local trollSum = NS.Analytics.GetItemSummary(nil, trollHist, "30D", baseNow)
+        AssertEq("Period High ignores 4,179g troll max and uses highest floor buyout", trollSum.periodHigh, 23268)
+    end
+
     NS.DB:DeleteCharacterGroup("_TestGroup_")
 
     if failed == 0 then
