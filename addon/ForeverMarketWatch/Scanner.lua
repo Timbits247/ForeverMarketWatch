@@ -143,15 +143,15 @@ local function AggregateEntries(entries)
         end
     end
 
-    -- Capture top 20 cheapest price tiers so the Flipping tab can calculate exact
-    -- quantity & total gold needed to buy out everything <= your Buy Target!
+    -- Capture top 12 cheapest price tiers so the Flipping & Advisor tabs can calculate exact
+    -- quantity & total gold needed to buy out floor walls without bloating SavedVariables/GC.
     local tiers = {}
     for i = 1, #entries do
         local e = entries[i]
         local lastTier = tiers[#tiers]
         if lastTier and lastTier[1] == e.price then
             lastTier[2] = lastTier[2] + e.qty
-        elseif #tiers < 20 then
+        elseif #tiers < 12 then
             table.insert(tiers, { e.price, e.qty })
         else
             break

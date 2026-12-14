@@ -8,9 +8,13 @@ local _, NS = ...
 local DB = {}
 NS.DB = DB
 
-local INTRADAY_RETENTION_SECONDS = 7 * 86400   -- Keep raw/intraday points for 7 days
-local INTRADAY_MERGE_WINDOW      = 300         -- Merge points <5 minutes apart
-local PASSIVE_PRUNE_DAYS         = 90          -- Prune unwatched passive history older than 90 days
+local INTRADAY_RETENTION_SECONDS         = 7 * 86400 -- Keep full 7-day intraday points for watched/catalog/tracked items
+local PASSIVE_INTRADAY_RETENTION_SECONDS = 3 * 86400 -- Compact unwatched passive items to 3D intraday + full daily history (cuts Lua GC heap ~75%)
+local PASSIVE_THIN_AGE_SECONDS           = 86400     -- Thin passive intraday points older than 24h to 1 per 4h
+local PASSIVE_THIN_BUCKET_SECONDS        = 14400     -- 4-hour bucket for passive points aged 24h..72h
+local ORDERBOOK_TIERS_TTL_SECONDS        = 7200      -- Prune stale orderBook.tiers sub-tables after 2h (keeps wallQty/wallCost/nextPrice)
+local INTRADAY_MERGE_WINDOW              = 300       -- Merge points <5 minutes apart
+local PASSIVE_PRUNE_DAYS                 = 30        -- Prune unwatched passive history older than 30 days
 
 local DEFAULT_SETTINGS = {
     autoScanOnOpen          = false, -- Opt-in only (15m+ cooldown, skipped when Cloud API feed is fresh)
@@ -200,14 +204,24 @@ function DB:Init()
     end
 
     -- Ensure current market exists, seed profession mats if not yet seeded,
-    -- merge any synced Blizzard API feed data, and compact history.
+    -- merge any synced Blizzard API feed data, release raw ExternalFeed tables,
+    -- compact history, and reclaim login-only garbage before entering the world.
     local market = self:GetActiveMarket()
     self:MigrateLegacyFirstNameToFullName(nil, market)
     if not market.professionsSeeded then
         self:SeedProfessionMaterials(false)
     end
     self:MergeExternalFeed()
+    -- Free the multi-megabyte MarketFeedData house tables immediately after merge
+    -- (only syncedAt/source metadata are needed afterward). Prevents ~100MB+ of dead
+    -- Lua tables from triggering WoW incremental GC micro-stutters during gameplay!
+    if NS.ExternalFeed and type(NS.ExternalFeed) == "table" then
+        NS.ExternalFeed.houses = nil
+    end
     self:CompactAll()
+    if collectgarbage then
+        collectgarbage("collect")
+    end
 end
 
 -- One-time WoW: Forever two-word name migration (v2.9.7 / schema v10):
@@ -437,6 +451,13 @@ function DB:MergeExternalFeed(feedOverride, marketOverride)
     local marketKey = self:GetActiveMarketKey()
     local market = marketOverride or self:GetActiveMarket()
 
+    -- Fast-path on /reload: skip redundant 8,000-item merge if this exact Cloud API snapshot
+    -- was already merged into this market on a prior login.
+    local isLiveFeed = (feedOverride == nil and marketOverride == nil)
+    if isLiveFeed and type(feed.syncedAt) == "number" and feed.syncedAt > 0 and market.lastExternalFeedMergedAt == feed.syncedAt then
+        return 0
+    end
+
     -- Match active market faction ("Horde", "Alliance", or "Neutral")
     local factionKey = marketKey:match("%-([^-]+)$") or "Neutral"
     local houseData = feed.houses[factionKey]
@@ -533,9 +554,14 @@ function DB:MergeExternalFeed(feedOverride, marketOverride)
                 end
             end
 
-            self:CompactItemHistory(hist, now)
+            local isPriority = self:IsPriorityHistoryItem(idNum, market)
+            self:CompactItemHistory(hist, now, isPriority)
             mergedItems = mergedItems + 1
         end
+    end
+
+    if isLiveFeed and type(feed.syncedAt) == "number" and feed.syncedAt > 0 then
+        market.lastExternalFeedMergedAt = feed.syncedAt
     end
 
     return mergedItems
@@ -4901,21 +4927,79 @@ local function FoldPointIntoDaily(dailyTable, dayKey, minP, avgP, maxP, qty)
     end
 end
 
-function DB:CompactItemHistory(itemHist, nowTs)
+local priorityCatalogCache = nil
+local function GetPriorityCatalogSet()
+    if priorityCatalogCache then return priorityCatalogCache end
+    local set = {}
+    if NS.Catalog and type(NS.Catalog.BY_ID) == "table" then
+        for id in pairs(NS.Catalog.BY_ID) do
+            set[id] = true
+        end
+    end
+    if NS.Arbitrage and type(NS.Arbitrage.RECIPES) == "table" then
+        for i = 1, #NS.Arbitrage.RECIPES do
+            local rec = NS.Arbitrage.RECIPES[i]
+            if type(rec) == "table" then
+                if rec.productID then set[rec.productID] = true end
+                if type(rec.reagents) == "table" then
+                    for r = 1, #rec.reagents do
+                        local rid = rec.reagents[r] and rec.reagents[r][1]
+                        if rid then set[rid] = true end
+                    end
+                end
+            end
+        end
+    end
+    priorityCatalogCache = set
+    return set
+end
+
+function DB:IsPriorityHistoryItem(itemID, market)
+    if not itemID then return false end
+    if GetPriorityCatalogSet()[itemID] then return true end
+    if type(market) == "table" then
+        if market.watchlist and market.watchlist[itemID] ~= nil then return true end
+        if market.investments and market.investments[itemID] ~= nil then return true end
+    end
+    return false
+end
+
+function DB:CompactItemHistory(itemHist, nowTs, isPriority)
     if type(itemHist) ~= "table" then return end
     local now = nowTs or (time and time()) or 0
-    local cutoff = now - INTRADAY_RETENTION_SECONDS
+    -- Default to priority (7-day full retention) when caller omits flag
+    local priority = (isPriority ~= false)
+
+    -- Prune expired orderBook.tiers sub-tables (>2h old) to prevent hundreds of thousands
+    -- of stale tier tables from bloating SavedVariables & Lua GC while keeping wallQty/wallCost/nextPrice.
+    local ob = itemHist.orderBook
+    if type(ob) == "table" and type(ob.tiers) == "table" then
+        local obAge = now - (tonumber(ob.updatedAt) or 0)
+        if now > 0 and obAge > ORDERBOOK_TIERS_TTL_SECONDS then
+            ob.tiers = nil
+        elseif #ob.tiers > 12 then
+            for k = #ob.tiers, 13, -1 do
+                ob.tiers[k] = nil
+            end
+        end
+    end
+
+    local retention = priority and INTRADAY_RETENTION_SECONDS or PASSIVE_INTRADAY_RETENTION_SECONDS
+    local cutoff = now - retention
+    local thinCutoff = priority and 0 or (now - PASSIVE_THIN_AGE_SECONDS)
     local intraday = itemHist.intraday
     if type(intraday) ~= "table" or #intraday == 0 then return end
     if type(itemHist.daily) ~= "table" then
         itemHist.daily = {}
     end
 
-    -- Fast path: skip sorting & table copy when already chronological and within retention window
+    -- Fast path: skip sorting & table copy when already chronological, within retention, and not needing thinning
     local n = #intraday
     local needsSort = false
     local hasOld = false
+    local needsThin = false
     local prevTs = -1
+    local lastThinBucket = -1
     for i = 1, n do
         local ts = intraday[i][1] or 0
         if ts < prevTs then
@@ -4923,26 +5007,43 @@ function DB:CompactItemHistory(itemHist, nowTs)
         end
         if ts < cutoff then
             hasOld = true
+        elseif (not priority) and ts < thinCutoff then
+            local bkt = math.floor(ts / PASSIVE_THIN_BUCKET_SECONDS)
+            if bkt == lastThinBucket then
+                needsThin = true
+            else
+                lastThinBucket = bkt
+            end
         end
         prevTs = ts
     end
-    if not needsSort and not hasOld then
+    if not needsSort and not hasOld and not needsThin then
         return
     end
     if needsSort then
         table.sort(intraday, function(a, b) return a[1] < b[1] end)
     end
-    if not hasOld then
+    if not hasOld and not needsThin then
         return
     end
 
     local kept = {}
+    local keptBucket = -1
     for i = 1, n do
         local pt = intraday[i]
         local ts = pt[1]
         if ts < cutoff then
             local dayKey = NS.DayKeyFromTimestamp(ts)
             FoldPointIntoDaily(itemHist.daily, dayKey, pt[2], pt[3], pt[4], pt[5])
+        elseif (not priority) and ts < thinCutoff then
+            local bkt = math.floor(ts / PASSIVE_THIN_BUCKET_SECONDS)
+            if bkt ~= keptBucket then
+                keptBucket = bkt
+                table.insert(kept, pt)
+            else
+                -- Keep latest representative point in this 4-hour bucket
+                kept[#kept] = pt
+            end
         else
             table.insert(kept, pt)
         end
@@ -4960,9 +5061,9 @@ function DB:CompactAll(nowTs)
         if type(market.history) == "table" then
             local toRemove = {}
             for itemID, itemHist in pairs(market.history) do
-                self:CompactItemHistory(itemHist, now)
-                local isWatched = market.watchlist and market.watchlist[itemID] ~= nil
-                if not isWatched and (itemHist.lastScan or 0) < passiveCutoff then
+                local isPriority = self:IsPriorityHistoryItem(itemID, market)
+                self:CompactItemHistory(itemHist, now, isPriority)
+                if not isPriority and (itemHist.lastScan or 0) < passiveCutoff then
                     table.insert(toRemove, itemID)
                 end
             end

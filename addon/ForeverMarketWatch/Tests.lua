@@ -1227,6 +1227,28 @@ function NS.RunSelfTests()
         }
         local trollSum = NS.Analytics.GetItemSummary(nil, trollHist, "30D", baseNow)
         AssertEq("Period High ignores 4,179g troll max and uses highest floor buyout", trollSum.periodHigh, 23268)
+
+        -- 30e. v2.11.1 Memory/GC compaction: passive items roll >3D into daily, thin 24h..72h, and prune stale >2h orderBook.tiers
+        local passiveHist = {
+            lastScan = baseNow,
+            intraday = {
+                { baseNow - (5 * 86400), 1000, 1000, 1200, 10 }, -- >3D -> folds to daily
+                { baseNow - (48 * 3600), 1100, 1100, 1200, 10 }, -- 48h ago (same 4h bucket)
+                { baseNow - (47 * 3600), 1150, 1150, 1250, 12 }, -- 47h ago (same 4h bucket -> thinned)
+                { baseNow - 3600,        1200, 1200, 1300, 15 }, -- <24h -> kept
+            },
+            daily = {},
+            orderBook = {
+                updatedAt = baseNow - 10800, -- 3h old (>2h TTL)
+                wallQty = 20, wallCost = 24000, nextPrice = 1500,
+                tiers = { { 1200, 20 }, { 1500, 30 } },
+            },
+        }
+        NS.DB:CompactItemHistory(passiveHist, baseNow, false)
+        AssertEq("Passive compaction rolls >3D to daily & thins 48h/47h bucket -> 2 intraday pts", #passiveHist.intraday, 2)
+        AssertTrue("Passive compaction preserves rolled-up daily summary for 5D-old point", passiveHist.daily[NS.DayKeyFromTimestamp(baseNow - (5 * 86400))] ~= nil)
+        AssertTrue("Stale >2h orderBook.tiers pruned to cut Lua GC load", passiveHist.orderBook.tiers == nil)
+        AssertEq("OrderBook wall summary preserved after tier prune", passiveHist.orderBook.wallQty, 20)
     end
 
     NS.DB:DeleteCharacterGroup("_TestGroup_")

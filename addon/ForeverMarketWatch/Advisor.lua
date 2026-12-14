@@ -334,6 +334,7 @@ function Advisor.ComputeHistoryStats(hist, refTs)
 
     local mins7, mins3 = {}, {}
     local latestTs, latestMin, latestQty = 0, 0, 0
+    local earliestIntraTs = nil
     local p24, q24 = nil, nil
     local bestDiff24 = 999999999
     local ptsCount = 0
@@ -347,6 +348,9 @@ function Advisor.ComputeHistoryStats(hist, refTs)
                 local qt = tonumber(pt[5]) or 0
                 if mn > 0 then
                     ptsCount = ptsCount + 1
+                    if not earliestIntraTs or (ts > 0 and ts < earliestIntraTs) then
+                        earliestIntraTs = ts
+                    end
                     if ts >= latestTs then
                         latestTs = ts
                         latestMin = mn
@@ -365,10 +369,19 @@ function Advisor.ComputeHistoryStats(hist, refTs)
         end
     end
 
-    if #mins7 == 0 and type(daily) == "table" then
-        for _, d in pairs(daily) do
+    -- Supplement 7D median from rolled-up daily summaries for days 4-7 (so passive items
+    -- compacted to 3D intraday + full daily history still compute accurate 7D medians).
+    if type(daily) == "table" then
+        local minDay7 = (NS.DayKeyFromTimestamp and cut7 > 0) and NS.DayKeyFromTimestamp(cut7) or 0
+        local maxDailyDay = (earliestIntraTs and earliestIntraTs > 0 and NS.DayKeyFromTimestamp)
+            and NS.DayKeyFromTimestamp(earliestIntraTs)
+            or nil
+        for dayKey, d in pairs(daily) do
             if type(d) == "table" and tonumber(d[1]) and tonumber(d[1]) > 0 then
-                table.insert(mins7, tonumber(d[1]))
+                local dk = tonumber(dayKey) or 0
+                if (#mins7 == 0) or (minDay7 > 0 and dk >= minDay7 and (not maxDailyDay or dk < maxDailyDay)) then
+                    table.insert(mins7, tonumber(d[1]))
+                end
             end
         end
     end
