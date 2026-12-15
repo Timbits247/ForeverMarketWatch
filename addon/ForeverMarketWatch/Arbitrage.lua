@@ -411,17 +411,31 @@ Arbitrage.RECIPES = {
         productID = 3387, productQty = 1,
         reagents = { { 8839, 2 }, { 8845, 1 } }, -- 2x Blindweed + 1x Ghost Mushroom
     },
+    -- First Aid (WoW: Forever moved Healing Potions from Alchemy to First Aid)
     {
         name = "Major Healing Potion",
-        profession = "Alchemy",
+        profession = "First Aid",
         productID = 13446, productQty = 1,
-        reagents = { { 13464, 2 }, { 13465, 1 } }, -- 2x Golden Sansam + 1x Mountain Silversage
+        reagents = { { 13464, 1 }, { 3713, 3, 160 }, { 8925, 1, 500 } }, -- 1x Golden Sansam + 3x Soothing Spices + 1x Crystal Vial
     },
+    {
+        name = "Superior Healing Potion",
+        profession = "First Aid",
+        productID = 3928, productQty = 1,
+        reagents = { { 8838, 1 }, { 3713, 1, 160 }, { 8925, 1, 500 } }, -- 1x Sungrass + 1x Soothing Spices + 1x Crystal Vial
+    },
+    {
+        name = "Greater Healing Potion",
+        profession = "First Aid",
+        productID = 1710, productQty = 1,
+        reagents = { { 3357, 1 }, { 2692, 3, 40 }, { 3372, 1, 40 } }, -- 1x Liferoot + 3x Hot Spices + 1x Leaded Vial
+    },
+    -- Alchemy (Updated to WoW: Forever Dec 11, 2026 Hotfix reagent counts)
     {
         name = "Major Mana Potion",
         profession = "Alchemy",
         productID = 13444, productQty = 1,
-        reagents = { { 13463, 3 }, { 13467, 2 } }, -- 3x Dreamfoil + 2x Icecap
+        reagents = { { 13463, 2 }, { 13467, 1 } }, -- 2x Dreamfoil + 1x Icecap (Dec 11 hotfix, was 3+2)
     },
     {
         name = "Elixir of the Mongoose",
@@ -481,7 +495,7 @@ Arbitrage.RECIPES = {
         name = "Elixir of Shadow Power",
         profession = "Alchemy",
         productID = 9264, productQty = 1,
-        reagents = { { 8845, 3 } }, -- 3x Ghost Mushroom
+        reagents = { { 8845, 2 } }, -- 2x Ghost Mushroom (Dec 11 hotfix, was 3)
     },
     {
         name = "Elixir of Fire Power",
@@ -568,22 +582,10 @@ Arbitrage.RECIPES = {
         reagents = { { 7067, 1 }, { 3821, 1 } }, -- 1x Elemental Earth + 1x Goldthorn
     },
     {
-        name = "Superior Healing Potion",
-        profession = "Alchemy",
-        productID = 3928, productQty = 1,
-        reagents = { { 8838, 1 }, { 3358, 1 } }, -- 1x Sungrass + 1x Khadgar's Whisker
-    },
-    {
         name = "Superior Mana Potion",
         profession = "Alchemy",
         productID = 13443, productQty = 1,
-        reagents = { { 8838, 2 }, { 8839, 2 } }, -- 2x Sungrass + 2x Blindweed
-    },
-    {
-        name = "Greater Healing Potion",
-        profession = "Alchemy",
-        productID = 1710, productQty = 1,
-        reagents = { { 3357, 1 }, { 3356, 1 } }, -- 1x Liferoot + 1x Kingsblood
+        reagents = { { 8838, 1 }, { 8839, 1 } }, -- 1x Sungrass + 1x Blindweed (Dec 11 hotfix, was 2+2)
     },
     {
         name = "Greater Mana Potion",
@@ -591,23 +593,97 @@ Arbitrage.RECIPES = {
         productID = 6149, productQty = 1,
         reagents = { { 3358, 1 }, { 3821, 1 } }, -- 1x Khadgar's Whisker + 1x Goldthorn
     },
+    -- WoW: Forever Custom Endgame Raid Elixirs (Post-Dec 11, 2026 Hotfix)
+    {
+        name = "Greater Mageblood Elixir",
+        profession = "Alchemy",
+        productID = 250341, productQty = 1,
+        reagents = { { 8839, 2 }, { 8836, 1 } }, -- 2x Blindweed + 1x Arthas' Tears
+    },
+    {
+        name = "Elixir of the Phalanx",
+        profession = "Alchemy",
+        productID = 250329, productQty = 1,
+        reagents = { { 13464, 2 }, { 8838, 2 } }, -- 2x Golden Sansam + 2x Sungrass
+    },
+    {
+        name = "Elixir of Ferocity",
+        profession = "Alchemy",
+        productID = 250350, productQty = 1,
+        reagents = { { 8846, 2 }, { 8845, 1 } }, -- 2x Gromsblood + 1x Ghost Mushroom
+    },
+    {
+        name = "Elixir of Cunning",
+        profession = "Alchemy",
+        productID = 250328, productQty = 1,
+        reagents = { { 13463, 3 }, { 8846, 1 } }, -- 3x Dreamfoil + 1x Gromsblood
+    },
+    {
+        name = "Elixir of the Grizzly",
+        profession = "Alchemy",
+        productID = 250351, productQty = 1,
+        reagents = { { 8846, 2 }, { 8839, 1 } }, -- 2x Gromsblood + 1x Blindweed
+    },
+    {
+        name = "Elixir of the Owl",
+        profession = "Alchemy",
+        productID = 250337, productQty = 1,
+        reagents = { { 13463, 3 }, { 13465, 2 } }, -- 3x Dreamfoil + 2x Mountain Silversage
+    },
+    {
+        name = "Elixir of Sages",
+        profession = "Alchemy",
+        productID = 250338, productQty = 1,
+        reagents = { { 13463, 3 }, { 13464, 2 } }, -- 3x Dreamfoil + 2x Golden Sansam
+    },
+    {
+        name = "Elixir of the Whale",
+        profession = "Alchemy",
+        productID = 250348, productQty = 1,
+        reagents = { { 13463, 2 }, { 8846, 1 } }, -- 2x Dreamfoil + 1x Gromsblood
+    },
+    {
+        name = "Elixir of Greater Fortitude",
+        profession = "Alchemy",
+        productID = 250335, productQty = 1,
+        reagents = { { 8838, 3 } }, -- 3x Sungrass
+    },
+    {
+        name = "Elixir of Greater Spirit",
+        profession = "Alchemy",
+        productID = 250347, productQty = 1,
+        reagents = { { 8836, 2 }, { 8831, 2 } }, -- 2x Arthas' Tears + 2x Purple Lotus
+    },
+    {
+        name = "Elixir of Nature Power",
+        profession = "Alchemy",
+        productID = 250343, productQty = 1,
+        reagents = { { 13464, 3 }, { 8838, 1 } }, -- 3x Golden Sansam + 1x Sungrass
+    },
+    -- Classic Endgame Flasks (Dec 11, 2026 Hotfix: 20 primary + 6 secondary + 1 Black Lotus)
     {
         name = "Flask of the Titans",
         profession = "Alchemy",
         productID = 13510, productQty = 1,
-        reagents = { { 8846, 30 }, { 13423, 10 }, { 13468, 1 } }, -- 30x Gromsblood + 10x Stonescale Oil + 1x Black Lotus
+        reagents = { { 8846, 20 }, { 13423, 6 }, { 13468, 1 } }, -- 20x Gromsblood + 6x Stonescale Oil + 1x Black Lotus
     },
     {
         name = "Flask of Supreme Power",
         profession = "Alchemy",
         productID = 13512, productQty = 1,
-        reagents = { { 13463, 30 }, { 13465, 10 }, { 13468, 1 } }, -- 30x Dreamfoil + 10x Mountain Silversage + 1x Black Lotus
+        reagents = { { 13463, 20 }, { 13465, 6 }, { 13468, 1 } }, -- 20x Dreamfoil + 6x Mountain Silversage + 1x Black Lotus
     },
     {
         name = "Flask of Distilled Wisdom",
         profession = "Alchemy",
         productID = 13511, productQty = 1,
-        reagents = { { 13463, 30 }, { 13467, 10 }, { 13468, 1 } }, -- 30x Dreamfoil + 10x Icecap + 1x Black Lotus
+        reagents = { { 13463, 20 }, { 13467, 6 }, { 13468, 1 } }, -- 20x Dreamfoil + 6x Icecap + 1x Black Lotus
+    },
+    {
+        name = "Flask of Chromatic Resistance",
+        profession = "Alchemy",
+        productID = 13513, productQty = 1,
+        reagents = { { 13467, 20 }, { 13465, 6 }, { 13468, 1 } }, -- 20x Icecap + 6x Mountain Silversage + 1x Black Lotus
     },
 
     -- Cooking
@@ -710,8 +786,12 @@ function Arbitrage.EvaluateProduct(productID, timeframe, nowTs)
     for i = 1, #rec.reagents do
         local rID, rQty, rVendor = rec.reagents[i][1], rec.reagents[i][2], rec.reagents[i][3]
         local rPrice, rHist = GetLatestMinPrice(rID)
-        if (not rPrice or rPrice <= 0) and rVendor and rVendor > 0 then
-            rPrice = rVendor
+        if rVendor and rVendor > 0 then
+            local vPrice = (NS.DB and NS.DB.GetVendorPrice and NS.DB:GetVendorPrice(rID)) or rVendor
+            -- Never let an overpriced AH troll listing of vendor spices/vials corrupt craft cost
+            if (not rPrice or rPrice <= 0) or rPrice > vPrice then
+                rPrice = vPrice
+            end
         end
         local rName, rIcon, rQual = GetItemMeta(rID)
         local lineCost = (rPrice and rPrice > 0) and (rPrice * rQty) or nil
@@ -779,17 +859,21 @@ function Arbitrage.BuildCraftCostSeries(productID, productSeries, timeframe, now
     local reagentSeriesList = {}
     for r = 1, #rec.reagents do
         local rID, rQty, rVendor = rec.reagents[r][1], rec.reagents[r][2], rec.reagents[r][3]
-        local rHist = NS.DB:GetItemHistory(rID)
-        local rSeries = rHist and NS.Analytics.BuildSeries(rHist, timeframe or "1D", nowTs) or {}
-        if #rSeries == 0 then
-            -- Fall back to latest known point or vendor cost if reagent has no points inside the narrow window
-            local latest = NS.Analytics.GetLatestPoint(rHist)
-            if latest and latest.min and latest.min > 0 then
-                rSeries = { { ts = latest.ts or 0, min = latest.min } }
-            elseif rVendor and rVendor > 0 then
-                rSeries = { { ts = 0, min = rVendor } }
-            else
-                return nil -- Missing price data for at least one reagent
+        local rSeries = {}
+        if rVendor and rVendor > 0 then
+            -- Use fixed vendor cost for vendor-supplied spices/vials so AH spikes don't distort purple Mat Cost line
+            local vPrice = (NS.DB and NS.DB.GetVendorPrice and NS.DB:GetVendorPrice(rID)) or rVendor
+            rSeries = { { ts = 0, min = vPrice } }
+        else
+            local rHist = NS.DB:GetItemHistory(rID)
+            rSeries = rHist and NS.Analytics.BuildSeries(rHist, timeframe or "1D", nowTs) or {}
+            if #rSeries == 0 then
+                local latest = NS.Analytics.GetLatestPoint(rHist)
+                if latest and latest.min and latest.min > 0 then
+                    rSeries = { { ts = latest.ts or 0, min = latest.min } }
+                else
+                    return nil -- Missing price data for at least one reagent
+                end
             end
         end
         table.insert(reagentSeriesList, { qty = rQty, series = rSeries })
@@ -838,8 +922,11 @@ function Arbitrage.EvaluateAll()
             for r = 1, #rec.reagents do
                 local rID, rQty, rVendor = rec.reagents[r][1], rec.reagents[r][2], rec.reagents[r][3]
                 local rPrice = GetLatestMinPrice(rID)
-                if (not rPrice or rPrice <= 0) and rVendor and rVendor > 0 then
-                    rPrice = rVendor
+                if rVendor and rVendor > 0 then
+                    local vPrice = (NS.DB and NS.DB.GetVendorPrice and NS.DB:GetVendorPrice(rID)) or rVendor
+                    if (not rPrice or rPrice <= 0) or rPrice > vPrice then
+                        rPrice = vPrice
+                    end
                 end
                 if not rPrice or rPrice <= 0 then
                     complete = false
@@ -895,9 +982,10 @@ function Arbitrage:GetVendorUnitPrice(itemID)
             [2678] = 10,   -- Mild Spices (10c)
             [2692] = 40,   -- Hot Spices (40c)
             [3713] = 160,  -- Soothing Spices (1s 60c base; merchant hook overrides with Honored/Bartering)
-            [3371] = 2,    -- Empty Vial
-            [3372] = 10,   -- Leaded Vial
-            [8925] = 50,   -- Crystal Vial
+            [3371] = 4,    -- Empty Vial (20c / 5)
+            [3372] = 40,   -- Leaded Vial (2s / 5)
+            [8925] = 500,  -- Crystal Vial (25s / 5 = 5s each)
+            [18256] = 5000,-- Imbued Vial (2g 50s / 5 = 50s each)
             [2320] = 10,   -- Coarse Thread
             [2321] = 100,  -- Fine Thread
             [4291] = 500,  -- Silken Thread

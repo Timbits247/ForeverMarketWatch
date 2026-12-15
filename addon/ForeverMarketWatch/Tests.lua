@@ -1149,25 +1149,37 @@ function NS.RunSelfTests()
             return pts
         end
 
-        -- 30a. Herb-spike smoothing: 1-hour Dreamfoil spike (50s -> 1g 20s) capped at +15% above 3D median craft cost
+        -- 30a. Herb-spike smoothing (Dec 11 hotfix Major Mana = 2x Dreamfoil + 1x Icecap + 5s Crystal Vial)
         local smoothMkt = {
             lastFullScan = baseNow,
             history = {
-                [13463] = { name = "Dreamfoil", lastScan = baseNow, intraday = MakePtsV211(20, 5000, 12000, 800, 600) },
-                [13467] = { name = "Icecap",    lastScan = baseNow, intraday = MakePtsV211(20, 4000, 4000,  800, 800) },
+                [13463] = { name = "Dreamfoil",     lastScan = baseNow, intraday = MakePtsV211(20, 5000, 12000, 800, 600) },
+                [13467] = { name = "Icecap",        lastScan = baseNow, intraday = MakePtsV211(20, 4000, 4000,  800, 800) },
+                [13464] = { name = "Golden Sansam", lastScan = baseNow, intraday = MakePtsV211(20, 2400, 2400,  800, 800) },
+                [8838]  = { name = "Sungrass",      lastScan = baseNow, intraday = MakePtsV211(20, 2500, 2500,  800, 800) },
+                [8839]  = { name = "Blindweed",     lastScan = baseNow, intraday = MakePtsV211(20, 5500, 5500,  800, 800) },
+                [8836]  = { name = "Arthas' Tears", lastScan = baseNow, intraday = MakePtsV211(20, 3500, 3500,  800, 800) },
             },
         }
         local effCraft, _, liveCraft, med3Craft = NS.Advisor.ComputeRecipeCraftCost(13444, smoothMkt, baseNow, {})
-        AssertEq("Raw live craft reflects 1h herb spike (4g 40s 50c)", liveCraft, 44050)
-        AssertEq("3D median craft reflects stable herbs (2g 30s 50c)", med3Craft, 23050)
-        AssertEq("Smoothed craft cost capped at +15% over 3D median (2g 65s 08c)", effCraft, 26508)
+        AssertEq("Raw live Major Mana craft reflects 1h herb spike (2g 85s 00c)", liveCraft, 28500)
+        AssertEq("3D median Major Mana craft reflects Dec 11 recipe (1g 45s 00c)", med3Craft, 14500)
+        AssertEq("Smoothed craft cost capped at +15% over 3D median (1g 66s 75c)", effCraft, 16675)
+
+        -- 30a2. v2.12.0 WoW: Forever First Aid Major Healing Potion & Dec 11 Hotfix recipes
+        local mhpCraft = NS.Advisor.ComputeRecipeCraftCost(13446, smoothMkt, baseNow, {})
+        AssertEq("First Aid Major Healing Potion = 1x Sansam + 3x Soothing Spices + 1x Crystal Vial (33s 80c)", mhpCraft, 3380)
+        local smpCraft = NS.Advisor.ComputeRecipeCraftCost(13443, smoothMkt, baseNow, {})
+        AssertEq("Dec 11 Superior Mana Potion = 1x Sungrass + 1x Blindweed + 1x Crystal Vial (85s 00c)", smpCraft, 8500)
+        local gmeCraft = NS.Advisor.ComputeRecipeCraftCost(250341, smoothMkt, baseNow, {})
+        AssertEq("WoW Forever Greater Mageblood Elixir = 2x Blindweed + 1x Arthas' Tears + 1x Crystal Vial (1g 50s 00c)", gmeCraft, 15000)
 
         -- 30b. Anti-chase guard: Major Mana Potion spiked to 2g 60s vs 2g 10s 3D median MUST be blocked -> HOLD_CASH
         local spikedMkt = {
             lastFullScan = baseNow,
             history = {
-                [13463] = { name = "Dreamfoil", lastScan = baseNow, intraday = MakePtsV211(20, 8000, 8000, 800, 800) },
-                [13467] = { name = "Icecap",    lastScan = baseNow, intraday = MakePtsV211(20, 6500, 6500, 800, 800) },
+                [13463] = { name = "Dreamfoil", lastScan = baseNow, intraday = MakePtsV211(20, 13000, 13000, 800, 800) },
+                [13467] = { name = "Icecap",    lastScan = baseNow, intraday = MakePtsV211(20, 9000,  9000,  800, 800) },
                 [13444] = {
                     name = "Major Mana Potion", lastScan = baseNow,
                     intraday = MakePtsV211(20, 21000, 26000, 500, 750), -- +24% vs 3D median & +50% qty surge

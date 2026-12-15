@@ -47,8 +47,10 @@ local CRAFT_ARB_PROFESSIONS = {
     ["Cooking & Fishing"] = true,
 }
 
--- Additional non-Alchemy/Cooking raid consumables eligible for Craft Arb (e.g. Brilliant Wizard/Mana Oils)
+-- Additional non-Alchemy/Cooking raid consumables eligible for Craft Arb
+-- (First Aid Major Healing Potion + Enchanting Brilliant Wizard/Mana Oils)
 local CRAFT_ARB_EXTRA_IDS = {
+    [13446] = true, -- Major Healing Potion (First Aid in WoW: Forever)
     [20748] = true, -- Brilliant Mana Oil
     [20749] = true, -- Brilliant Wizard Oil
 }
@@ -102,6 +104,19 @@ local RAID_CORE_IDS = {
     [13510] = true, -- Flask of the Titans
     [13511] = true, -- Flask of Distilled Wisdom
     [13512] = true, -- Flask of Supreme Power
+    [13513] = true, -- Flask of Chromatic Resistance
+    -- WoW: Forever Custom Endgame Raid Elixirs
+    [250341] = true, -- Greater Mageblood Elixir
+    [250329] = true, -- Elixir of the Phalanx
+    [250350] = true, -- Elixir of Ferocity
+    [250328] = true, -- Elixir of Cunning
+    [250351] = true, -- Elixir of the Grizzly
+    [250337] = true, -- Elixir of the Owl
+    [250338] = true, -- Elixir of Sages
+    [250348] = true, -- Elixir of the Whale
+    [250335] = true, -- Elixir of Greater Fortitude
+    [250347] = true, -- Elixir of Greater Spirit
+    [250343] = true, -- Elixir of Nature Power
     [18254] = true, -- Runn Tum Tuber Surprise
     [13928] = true, -- Grilled Squid
     [13931] = true, -- Nightfin Soup
@@ -428,10 +443,21 @@ function Advisor.ComputeRecipeCraftCost(productID, market, refTs, statsCache)
     local totalLiveCost = 0
     local totalMed3Cost = 0
     local topReagentName, topReagentCost = nil, 0
-    -- Alchemy crystal vial baseline (50c) when not explicitly in reagents
+    -- Alchemy Crystal Vial baseline (5s = 500c; 25s per 5 from vendor) when not explicitly in reagents
     if rec.profession == "Alchemy" then
-        totalLiveCost = totalLiveCost + 50
-        totalMed3Cost = totalMed3Cost + 50
+        local hasVial = false
+        for i = 1, #rec.reagents do
+            local rid = rec.reagents[i][1]
+            if rid == 8925 or rid == 3372 or rid == 3371 or rid == 18256 then
+                hasVial = true
+                break
+            end
+        end
+        if not hasVial then
+            local vialCost = (NS.DB and NS.DB.GetVendorPrice and NS.DB:GetVendorPrice(8925, market)) or 500
+            totalLiveCost = totalLiveCost + vialCost
+            totalMed3Cost = totalMed3Cost + vialCost
+        end
     end
 
     for i = 1, #rec.reagents do

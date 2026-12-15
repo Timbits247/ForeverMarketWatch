@@ -6,7 +6,7 @@
 local ADDON_NAME, NS = ...
 
 NS.ADDON_NAME = ADDON_NAME
-NS.VERSION = "2.11.1"
+NS.VERSION = "2.12.0"
 NS.SCHEMA_VERSION = 10
 NS.MAX_COPPER = 99999999999 -- ~10M gold hard safety ceiling (prevents Inf/NaN corruption)
 NS.MAX_QTY    = 1000000
