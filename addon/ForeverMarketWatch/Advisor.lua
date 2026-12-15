@@ -48,9 +48,12 @@ local CRAFT_ARB_PROFESSIONS = {
 }
 
 -- Additional non-Alchemy/Cooking raid consumables eligible for Craft Arb
--- (First Aid Major Healing Potion + Enchanting Brilliant Wizard/Mana Oils)
+-- (First Aid Major Healing Potion + Enchanting Oils + Blacksmithing/Eng Raid Consumables)
 local CRAFT_ARB_EXTRA_IDS = {
     [13446] = true, -- Major Healing Potion (First Aid in WoW: Forever)
+    [18262] = true, -- Elemental Sharpening Stone
+    [10646] = true, -- Goblin Sapper Charge
+    [20750] = true, -- Wizard Oil
     [20748] = true, -- Brilliant Mana Oil
     [20749] = true, -- Brilliant Wizard Oil
 }
@@ -105,6 +108,13 @@ local RAID_CORE_IDS = {
     [13511] = true, -- Flask of Distilled Wisdom
     [13512] = true, -- Flask of Supreme Power
     [13513] = true, -- Flask of Chromatic Resistance
+    -- WoW: Forever Custom Endgame "Natural" Flasks & Combat Potions
+    [274273] = true, -- Flask of Natural Accuracy
+    [274274] = true, -- Flask of Natural Aggression
+    [274275] = true, -- Flask of Natural Precision
+    [274276] = true, -- Flask of Natural Swiftness
+    [250937] = true, -- Major Spellblasting Potion
+    [250949] = true, -- Major Mender's Potion
     -- WoW: Forever Custom Endgame Raid Elixirs
     [250341] = true, -- Greater Mageblood Elixir
     [250329] = true, -- Elixir of the Phalanx
@@ -120,7 +130,11 @@ local RAID_CORE_IDS = {
     [18254] = true, -- Runn Tum Tuber Surprise
     [13928] = true, -- Grilled Squid
     [13931] = true, -- Nightfin Soup
+    [13934] = true, -- Mightfish Steak
     [20452] = true, -- Smoked Desert Dumplings
+    [18262] = true, -- Elemental Sharpening Stone
+    [10646] = true, -- Goblin Sapper Charge
+    [20750] = true, -- Wizard Oil
     [20748] = true, -- Brilliant Mana Oil
     [20749] = true, -- Brilliant Wizard Oil
     [5634]  = true, -- Free Action Potion
@@ -444,7 +458,7 @@ function Advisor.ComputeRecipeCraftCost(productID, market, refTs, statsCache)
     local totalMed3Cost = 0
     local topReagentName, topReagentCost = nil, 0
     -- Alchemy Crystal Vial baseline (5s = 500c; 25s per 5 from vendor) when not explicitly in reagents
-    if rec.profession == "Alchemy" then
+    if rec.profession == "Alchemy" and not rec.noVial then
         local hasVial = false
         for i = 1, #rec.reagents do
             local rid = rec.reagents[i][1]

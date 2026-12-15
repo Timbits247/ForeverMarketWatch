@@ -1174,6 +1174,17 @@ function NS.RunSelfTests()
         local gmeCraft = NS.Advisor.ComputeRecipeCraftCost(250341, smoothMkt, baseNow, {})
         AssertEq("WoW Forever Greater Mageblood Elixir = 2x Blindweed + 1x Arthas' Tears + 1x Crystal Vial (1g 50s 00c)", gmeCraft, 15000)
 
+        -- 30a3. v2.12.1 Multi-profession audit checks (Leaded Vial Stonescale Oil, fixed Essence IDs, Natural Flask, Cooking spices)
+        smoothMkt.history[13422]  = { name = "Stonescale Eel", lastScan = baseNow, intraday = MakePtsV211(20, 150, 150, 1000, 1000) }
+        smoothMkt.history[13755]  = { name = "Winter Squid",   lastScan = baseNow, intraday = MakePtsV211(20, 300, 300, 1000, 1000) }
+        smoothMkt.history[248822] = { name = "Death Lotus",    lastScan = baseNow, intraday = MakePtsV211(20, 26000, 26000, 500, 500) }
+        smoothMkt.history[248821] = { name = "Demonsage",      lastScan = baseNow, intraday = MakePtsV211(20, 25000, 25000, 500, 500) }
+        AssertEq("Stonescale Oil uses Leaded Vial (40c), not Crystal Vial (500c)", NS.Advisor.ComputeRecipeCraftCost(13423, smoothMkt, baseNow, {}), 190)
+        AssertEq("Grilled Squid includes Soothing Spices (1s 60c)", NS.Advisor.ComputeRecipeCraftCost(13928, smoothMkt, baseNow, {}), 460)
+        AssertEq("Flask of Natural Accuracy uses Death Lotus + 12x Demonsage + 9x Sansam + Imbued Vial (50s)", NS.Advisor.ComputeRecipeCraftCost(274273, smoothMkt, baseNow, {}), 352600)
+        AssertTrue("Greater Astral Essence mapped to real itemID 11082", NS.Arbitrage.BY_PRODUCT[11082] ~= nil and NS.Arbitrage.BY_PRODUCT[11038] == nil)
+        AssertTrue("Greater Mystic Essence mapped to real itemID 11135", NS.Arbitrage.BY_PRODUCT[11135] ~= nil and NS.Arbitrage.BY_PRODUCT[11136] == nil)
+
         -- 30b. Anti-chase guard: Major Mana Potion spiked to 2g 60s vs 2g 10s 3D median MUST be blocked -> HOLD_CASH
         local spikedMkt = {
             lastFullScan = baseNow,

@@ -200,14 +200,14 @@ Arbitrage.RECIPES = {
     {
         name = "Greater Astral Essence",
         profession = "Enchanting",
-        productID = 11038, productQty = 1,
+        productID = 11082, productQty = 1,
         reagents = { { 10998, 3 } }, -- 3x Lesser Astral Essence
     },
     {
         name = "Greater Mystic Essence",
         profession = "Enchanting",
-        productID = 11136, productQty = 1,
-        reagents = { { 11082, 3 } }, -- 3x Lesser Mystic Essence
+        productID = 11135, productQty = 1,
+        reagents = { { 11134, 3 } }, -- 3x Lesser Mystic Essence
     },
     {
         name = "Greater Nether Essence",
@@ -222,16 +222,28 @@ Arbitrage.RECIPES = {
         reagents = { { 16202, 3 } }, -- 3x Lesser Eternal Essence
     },
     {
+        name = "Lesser Mana Oil",
+        profession = "Enchanting",
+        productID = 20747, productQty = 1,
+        reagents = { { 11176, 3 }, { 8831, 2 }, { 8925, 1, 500 } }, -- 3x Dream Dust + 2x Purple Lotus + 1x Crystal Vial
+    },
+    {
+        name = "Wizard Oil",
+        profession = "Enchanting",
+        productID = 20750, productQty = 1,
+        reagents = { { 16204, 3 }, { 4625, 2 }, { 8925, 1, 500 } }, -- 3x Illusion Dust + 2x Firebloom + 1x Crystal Vial
+    },
+    {
         name = "Brilliant Wizard Oil",
         profession = "Enchanting",
         productID = 20749, productQty = 1,
-        reagents = { { 14344, 2 }, { 4625, 3 } }, -- 2x Large Brilliant Shard + 3x Firebloom
+        reagents = { { 14344, 2 }, { 4625, 3 }, { 8925, 1, 500 } }, -- 2x Large Brilliant Shard + 3x Firebloom + 1x Crystal Vial
     },
     {
         name = "Brilliant Mana Oil",
         profession = "Enchanting",
         productID = 20748, productQty = 1,
-        reagents = { { 14344, 2 }, { 8831, 3 } }, -- 2x Large Brilliant Shard + 3x Purple Lotus
+        reagents = { { 14344, 2 }, { 8831, 3 }, { 8925, 1, 500 } }, -- 2x Large Brilliant Shard + 3x Purple Lotus + 1x Crystal Vial
     },
 
     -- Blacksmithing & Engineering (Sharpening Stones, Weightstones, Powders, Bombs & Parts)
@@ -359,13 +371,26 @@ Arbitrage.RECIPES = {
         name = "Thorium Grenade (x3)",
         profession = "Blacksmithing & Eng",
         productID = 15993, productQty = 3,
-        reagents = { { 15994, 1 }, { 12359, 3 }, { 15992, 3 }, { 14047, 3 } }, -- 1x Widget + 3x Thorium Bar + 3x Dense Powder + 3x Runecloth
+        reagents = { { 15994, 1 }, { 12359, 3 }, { 15992, 3 } }, -- 1x Thorium Widget + 3x Thorium Bar + 3x Dense Blasting Powder
+    },
+    {
+        name = "Goblin Sapper Charge",
+        profession = "Blacksmithing & Eng",
+        productID = 10646, productQty = 1,
+        reagents = { { 4338, 1 }, { 10505, 3 }, { 10560, 1 } }, -- 1x Mageweave Cloth + 3x Solid Blasting Powder + 1x Unstable Trigger
+    },
+    {
+        name = "Elemental Sharpening Stone",
+        profession = "Blacksmithing & Eng",
+        productID = 18262, productQty = 1,
+        reagents = { { 7067, 2 }, { 12365, 3 } }, -- 2x Elemental Earth + 3x Dense Stone
     },
 
     -- Alchemy Transmutes, Oils, Potions, Elixirs & Flasks
     {
         name = "Arcanite Bar (CD)",
         profession = "Alchemy",
+        noVial = true,
         productID = 12360, productQty = 1,
         reagents = { { 12359, 1 }, { 12363, 1 } }, -- 1x Thorium Bar + 1x Arcane Crystal
     },
@@ -373,37 +398,37 @@ Arbitrage.RECIPES = {
         name = "Blackmouth Oil",
         profession = "Alchemy",
         productID = 6370, productQty = 1,
-        reagents = { { 6358, 2 } }, -- 2x Oily Blackmouth
+        reagents = { { 6358, 2 }, { 3371, 1, 4 } }, -- 2x Oily Blackmouth + 1x Empty Vial
     },
     {
         name = "Fire Oil",
         profession = "Alchemy",
         productID = 6371, productQty = 1,
-        reagents = { { 6359, 2 } }, -- 2x Firefin Snapper
+        reagents = { { 6359, 2 }, { 3371, 1, 4 } }, -- 2x Firefin Snapper + 1x Empty Vial
     },
     {
         name = "Stonescale Oil",
         profession = "Alchemy",
         productID = 13423, productQty = 1,
-        reagents = { { 13422, 1 } }, -- 1x Stonescale Eel
+        reagents = { { 13422, 1 }, { 3372, 1, 40 } }, -- 1x Stonescale Eel + 1x Leaded Vial
     },
     {
         name = "Shadow Oil",
         profession = "Alchemy",
         productID = 3824, productQty = 1,
-        reagents = { { 3818, 4 }, { 3369, 4 } }, -- 4x Fadeleaf + 4x Grave Moss
+        reagents = { { 3818, 4 }, { 3369, 4 }, { 3372, 1, 40 } }, -- 4x Fadeleaf + 4x Grave Moss + 1x Leaded Vial
     },
     {
         name = "Swiftness Potion",
         profession = "Alchemy",
         productID = 2459, productQty = 1,
-        reagents = { { 2452, 1 }, { 2450, 1 } }, -- 1x Swiftthistle + 1x Briarthorn
+        reagents = { { 2452, 1 }, { 2450, 1 }, { 3371, 1, 4 } }, -- 1x Swiftthistle + 1x Briarthorn + 1x Empty Vial
     },
     {
         name = "Free Action Potion",
         profession = "Alchemy",
         productID = 5634, productQty = 1,
-        reagents = { { 6370, 2 }, { 3820, 1 } }, -- 2x Blackmouth Oil + 1x Stranglekelp
+        reagents = { { 6370, 2 }, { 3820, 1 }, { 3372, 1, 40 } }, -- 2x Blackmouth Oil + 1x Stranglekelp + 1x Leaded Vial
     },
     {
         name = "Limited Invulnerability Potion",
@@ -501,7 +526,7 @@ Arbitrage.RECIPES = {
         name = "Elixir of Fire Power",
         profession = "Alchemy",
         productID = 6373, productQty = 1,
-        reagents = { { 6371, 2 }, { 3356, 1 } }, -- 2x Fire Oil + 1x Kingsblood
+        reagents = { { 6371, 2 }, { 3356, 1 }, { 3372, 1, 40 } }, -- 2x Fire Oil + 1x Kingsblood + 1x Leaded Vial
     },
     {
         name = "Elixir of Frost Power",
@@ -549,13 +574,13 @@ Arbitrage.RECIPES = {
         name = "Elixir of Agility",
         profession = "Alchemy",
         productID = 8949, productQty = 1,
-        reagents = { { 3820, 1 }, { 3821, 1 } }, -- 1x Stranglekelp + 1x Goldthorn
+        reagents = { { 3820, 1 }, { 3821, 1 }, { 3372, 1, 40 } }, -- 1x Stranglekelp + 1x Goldthorn + 1x Leaded Vial
     },
     {
         name = "Elixir of Fortitude",
         profession = "Alchemy",
         productID = 3825, productQty = 1,
-        reagents = { { 3355, 1 }, { 3821, 1 } }, -- 1x Wild Steelbloom + 1x Goldthorn
+        reagents = { { 3355, 1 }, { 3821, 1 }, { 3372, 1, 40 } }, -- 1x Wild Steelbloom + 1x Goldthorn + 1x Leaded Vial
     },
     {
         name = "Arcane Elixir",
@@ -591,7 +616,20 @@ Arbitrage.RECIPES = {
         name = "Greater Mana Potion",
         profession = "Alchemy",
         productID = 6149, productQty = 1,
-        reagents = { { 3358, 1 }, { 3821, 1 } }, -- 1x Khadgar's Whisker + 1x Goldthorn
+        reagents = { { 3358, 1 }, { 3821, 1 }, { 3372, 1, 40 } }, -- 1x Khadgar's Whisker + 1x Goldthorn + 1x Leaded Vial
+    },
+    -- WoW: Forever Custom Endgame Combat Potions (Post-Dec 11, 2026 Hotfix)
+    {
+        name = "Major Spellblasting Potion",
+        profession = "Alchemy",
+        productID = 250937, productQty = 1,
+        reagents = { { 13463, 2 }, { 13465, 1 } }, -- 2x Dreamfoil + 1x Mountain Silversage + 1x Crystal Vial
+    },
+    {
+        name = "Major Mender's Potion",
+        profession = "Alchemy",
+        productID = 250949, productQty = 1,
+        reagents = { { 13463, 2 } }, -- 2x Dreamfoil + 1x Crystal Vial (Dec 11 hotfix, was 3)
     },
     -- WoW: Forever Custom Endgame Raid Elixirs (Post-Dec 11, 2026 Hotfix)
     {
@@ -685,13 +723,38 @@ Arbitrage.RECIPES = {
         productID = 13513, productQty = 1,
         reagents = { { 13467, 20 }, { 13465, 6 }, { 13468, 1 } }, -- 20x Icecap + 6x Mountain Silversage + 1x Black Lotus
     },
+    -- WoW: Forever Custom Endgame "Natural" Flasks (Skill 300, Imbued Vial)
+    {
+        name = "Flask of Natural Accuracy",
+        profession = "Alchemy",
+        productID = 274273, productQty = 1,
+        reagents = { { 248822, 1 }, { 248821, 12 }, { 13464, 9 }, { 18256, 1, 5000 } }, -- 1x Death Lotus + 12x Demonsage + 9x Golden Sansam + 1x Imbued Vial
+    },
+    {
+        name = "Flask of Natural Aggression",
+        profession = "Alchemy",
+        productID = 274274, productQty = 1,
+        reagents = { { 248822, 1 }, { 248821, 18 }, { 13465, 6 }, { 18256, 1, 5000 } }, -- 1x Death Lotus + 18x Demonsage + 6x Mountain Silversage + 1x Imbued Vial
+    },
+    {
+        name = "Flask of Natural Precision",
+        profession = "Alchemy",
+        productID = 274275, productQty = 1,
+        reagents = { { 248822, 1 }, { 248823, 12 }, { 13463, 9 }, { 18256, 1, 5000 } }, -- 1x Death Lotus + 12x Marefoil + 9x Dreamfoil + 1x Imbued Vial
+    },
+    {
+        name = "Flask of Natural Swiftness",
+        profession = "Alchemy",
+        productID = 274276, productQty = 1,
+        reagents = { { 248822, 1 }, { 248823, 18 }, { 13467, 6 }, { 18256, 1, 5000 } }, -- 1x Death Lotus + 18x Marefoil + 6x Icecap + 1x Imbued Vial
+    },
 
     -- Cooking
     {
         name = "Savory Deviate Delight",
         profession = "Cooking & Fishing",
         productID = 6657, productQty = 1,
-        reagents = { { 6522, 1 } }, -- 1x Deviate Fish
+        reagents = { { 6522, 1 }, { 2678, 1, 10 } }, -- 1x Deviate Fish + 1x Mild Spices
     },
     {
         name = "Longjaw Mud Snapper",
@@ -703,37 +766,43 @@ Arbitrage.RECIPES = {
         name = "Grilled Squid",
         profession = "Cooking & Fishing",
         productID = 13928, productQty = 1,
-        reagents = { { 13755, 1 } }, -- 1x Winter Squid
+        reagents = { { 13755, 1 }, { 3713, 1, 160 } }, -- 1x Winter Squid + 1x Soothing Spices
     },
     {
         name = "Nightfin Soup",
         profession = "Cooking & Fishing",
         productID = 13931, productQty = 1,
-        reagents = { { 13759, 1 } }, -- 1x Raw Nightfin Snapper
+        reagents = { { 13759, 1 }, { 159, 1, 5 } }, -- 1x Raw Nightfin Snapper + 1x Refreshing Spring Water
     },
     {
         name = "Cooked Glossy Mightfish",
         profession = "Cooking & Fishing",
         productID = 13927, productQty = 1,
-        reagents = { { 13754, 1 } }, -- 1x Raw Glossy Mightfish
+        reagents = { { 13754, 1 }, { 3713, 1, 160 } }, -- 1x Raw Glossy Mightfish + 1x Soothing Spices
+    },
+    {
+        name = "Mightfish Steak",
+        profession = "Cooking & Fishing",
+        productID = 13934, productQty = 1,
+        reagents = { { 13893, 1 }, { 2692, 1, 40 }, { 3713, 1, 160 } }, -- 1x Large Raw Mightfish + 1x Hot Spices + 1x Soothing Spices
     },
     {
         name = "Tender Wolf Steak",
         profession = "Cooking & Fishing",
         productID = 18045, productQty = 1,
-        reagents = { { 12208, 1 } }, -- 1x Tender Wolf Meat
+        reagents = { { 12208, 1 }, { 3713, 1, 160 } }, -- 1x Tender Wolf Meat + 1x Soothing Spices
     },
     {
         name = "Smoked Desert Dumplings",
         profession = "Cooking & Fishing",
         productID = 20452, productQty = 1,
-        reagents = { { 20424, 1 }, { 3713, 1, 144 } }, -- 1x Sandworm Meat + 1x Soothing Spices
+        reagents = { { 20424, 1 }, { 3713, 1, 160 } }, -- 1x Sandworm Meat + 1x Soothing Spices
     },
     {
         name = "Runn Tum Tuber Surprise",
         profession = "Cooking & Fishing",
         productID = 18254, productQty = 1,
-        reagents = { { 18255, 1 }, { 3713, 1, 144 } }, -- 1x Runn Tum Tuber + 1x Soothing Spices
+        reagents = { { 18255, 1 }, { 3713, 1, 160 } }, -- 1x Runn Tum Tuber + 1x Soothing Spices
     },
 }
 
