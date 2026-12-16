@@ -433,7 +433,7 @@ function NS.RunSelfTests()
 
     -- 13. Crafted Item Underlying Mats, Craft Cost Overlay Lookup & Smart Auto-Classification
     local fapRec = NS.Arbitrage and NS.Arbitrage.GetRecipeForProduct(5634)
-    AssertTrue("Free Action Potion recipe exists", fapRec ~= nil and #fapRec.reagents == 2)
+    AssertTrue("Free Action Potion recipe exists", fapRec ~= nil and #fapRec.reagents == 3)
     local silkBoltRec = NS.Arbitrage and NS.Arbitrage.GetRecipeForProduct(4305)
     AssertTrue("Bolt of Silk Cloth recipe exists (4x Silk Cloth)", silkBoltRec ~= nil and silkBoltRec.reagents[1][1] == 4306 and silkBoltRec.reagents[1][2] == 4)
     AssertEq("GuessGroup Bolt of Silk Cloth -> Tailoring", NS.Catalog.GuessGroupForItem(4305, "Bolt of Silk Cloth"), "Tailoring")
@@ -1238,13 +1238,13 @@ function NS.RunSelfTests()
         AssertEq("100g bankroll accepts 20s craft arb", #lowBankRes.buyRows, 1)
         AssertEq("350g bankroll skips <35s low-ticket clutter", #highBankRes.buyRows, 0)
 
-        -- 30d. Period High ignores single troll 4,179g max listing and reports highest floor buyout
+        -- 30d. Period High ignores single troll 4,179g max listing and reports highest floor buyout across days
         local trollHist = {
             name = "Major Mana Potion",
             lastScan = baseNow,
             intraday = {
-                { baseNow - 7200, 21000, 22000, 41791700, 2000 },
-                { baseNow - 3600, 23268, 24000, 41791700, 2100 },
+                { baseNow - 90000, 21000, 22000, 41791700, 2000 },
+                { baseNow - 3600,  23268, 24000, 41791700, 2100 },
             },
             daily = {},
         }

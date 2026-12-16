@@ -517,10 +517,11 @@ function Advisor.ComputeRecipeCraftCost(productID, market, refTs, statsCache)
     return unitCraft, topReagentName, liveCraft, med3Craft
 end
 
-local function GetAvailableCash(market, cashScope, cashOverride, charFilter)
+local function GetAvailableCash(market, cashScope, cashOverride, charFilter, isMock)
     if type(cashOverride) == "number" then
         return math.max(0, math.floor(cashOverride + 0.5))
     end
+    local useLiveMoney = (not isMock) and (GetMoney ~= nil)
     local me = (NS.GetPlayerFullName and NS.GetPlayerFullName()) or ""
     local meLower = me:lower()
 
@@ -544,7 +545,7 @@ local function GetAvailableCash(market, cashScope, cashOverride, charFilter)
                 local chLower = ch:lower()
                 local include = isAllScope or (filterSet and filterSet[chLower] == true)
                 if include then
-                    if meLower ~= "" and chLower == meLower and GetMoney then
+                    if useLiveMoney and meLower ~= "" and chLower == meLower then
                         local liveM = tonumber(GetMoney()) or 0
                         sum = sum + ((liveM > 0) and liveM or (tonumber(rec.current) or 0))
                         countedMe = true
@@ -554,13 +555,13 @@ local function GetAvailableCash(market, cashScope, cashOverride, charFilter)
                 end
             end
         end
-        if not countedMe and meLower ~= "" and GetMoney and (isAllScope or (filterSet and filterSet[meLower] == true)) then
+        if useLiveMoney and not countedMe and meLower ~= "" and (isAllScope or (filterSet and filterSet[meLower] == true)) then
             sum = sum + (tonumber(GetMoney()) or 0)
         end
         return math.max(0, math.floor(sum + 0.5))
     end
 
-    if GetMoney then
+    if useLiveMoney then
         local m = tonumber(GetMoney()) or 0
         if m > 0 then return math.floor(m + 0.5) end
     end
@@ -608,8 +609,9 @@ function Advisor:Analyze(opts)
     local scanAgeSec = math.max(0, nowTs - maxScanTs)
 
     -- Cash & capital-preservation budget math
-    local totalCash = GetAvailableCash(market, cashScope, opts.cashOverride, charFilter)
-    local allAltsCash = (cashScope == "ALL") and totalCash or GetAvailableCash(market, "ALL", opts.cashOverride, "ALL")
+    local isMockMarket = (opts.marketOverride ~= nil)
+    local totalCash = GetAvailableCash(market, cashScope, opts.cashOverride, charFilter, isMockMarket)
+    local allAltsCash = (cashScope == "ALL") and totalCash or GetAvailableCash(market, "ALL", opts.cashOverride, "ALL", isMockMarket)
     local reserveCash = math.max(DEFAULT_MIN_CASH_FLOOR, math.floor((totalCash * (reservePct / 100)) + 0.5))
     if reserveCash > totalCash then reserveCash = totalCash end
     local deployableCash = math.max(0, totalCash - reserveCash)
