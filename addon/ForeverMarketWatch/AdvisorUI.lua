@@ -102,11 +102,23 @@ function AdvisorUI.Create(parent, onOpenItem)
     local briefModal = CreateBriefModal(frame)
 
     ----------------------------------------------------------------------------
+    -- 0. WORK IN PROGRESS (BETA) CAUTION STRIP
+    ----------------------------------------------------------------------------
+    local wipBanner = NS.CreatePanel(frame, nil, { 0.24, 0.15, 0.04, 0.92 }, { 0.92, 0.66, 0.18, 0.85 }, false)
+    wipBanner:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
+    wipBanner:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    wipBanner:SetHeight(22)
+
+    local wipTxt = wipBanner:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    wipTxt:SetPoint("CENTER", wipBanner, "CENTER", 0, 0)
+    wipTxt:SetText("|cFFFFB84DWORK IN PROGRESS|r  |cFFE6D8BE— Experimental advisor signals; double-check charts & recent hotfixes before buying.|r")
+
+    ----------------------------------------------------------------------------
     -- 1. COMPACT 1-LINE VERDICT & BANKROLL STRIP (Instant Glance!)
     ----------------------------------------------------------------------------
     local topBanner = NS.CreatePanel(frame, nil, NS.COLORS.BG_CARD, NS.COLORS.BORDER_ACCENT, false)
-    topBanner:SetPoint("TOPLEFT", frame, "TOPLEFT", 0, 0)
-    topBanner:SetPoint("TOPRIGHT", frame, "TOPRIGHT", 0, 0)
+    topBanner:SetPoint("TOPLEFT", wipBanner, "BOTTOMLEFT", 0, -4)
+    topBanner:SetPoint("TOPRIGHT", wipBanner, "BOTTOMRIGHT", 0, -4)
     topBanner:SetHeight(34)
 
     local verdictPill = NS.CreatePanel(topBanner, nil, { 0.16, 0.14, 0.10, 0.95 }, NS.COLORS.BORDER_ACCENT, false)
@@ -251,6 +263,29 @@ function AdvisorUI.Create(parent, onOpenItem)
     emptyTxt:SetJustifyH("CENTER")
     emptyTxt:SetTextColor(0.85, 0.78, 0.64, 1)
     emptyTxt:Hide()
+
+    -- Click-through translucent "WORK IN PROGRESS" watermark across the Advisor table
+    local watermarkOverlay = CreateFrame("Frame", nil, tablePanel)
+    watermarkOverlay:SetAllPoints(tablePanel)
+    watermarkOverlay:SetFrameLevel(tablePanel:GetFrameLevel() + 12)
+    watermarkOverlay:EnableMouse(false)
+
+    local wmTitle = watermarkOverlay:CreateFontString(nil, "OVERLAY", "GameFontNormalHuge")
+    wmTitle:SetPoint("CENTER", watermarkOverlay, "CENTER", 0, 10)
+    local wmFont = wmTitle:GetFont()
+    if wmFont then
+        wmTitle:SetFont(wmFont, 38, "OUTLINE")
+    end
+    wmTitle:SetTextColor(1.00, 0.78, 0.25, 0.16)
+    wmTitle:SetText("WORK IN PROGRESS")
+
+    local wmSub = watermarkOverlay:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    wmSub:SetPoint("TOP", wmTitle, "BOTTOM", 0, -4)
+    if wmFont then
+        wmSub:SetFont(wmFont, 13, "OUTLINE")
+    end
+    wmSub:SetTextColor(1.00, 0.85, 0.45, 0.20)
+    wmSub:SetText("EXPERIMENTAL — VERIFY CHARTS BEFORE BUYING")
 
     local rows = {}
     local ROW_H = 38
