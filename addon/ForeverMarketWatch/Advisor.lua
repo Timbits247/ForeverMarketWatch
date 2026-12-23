@@ -668,6 +668,7 @@ function Advisor:Analyze(opts)
         local ahQty = (phys and phys.ah) or 0
         local unlistedQty = hasPhys and ((phys.bag or 0) + (phys.bank or 0)) or math.max(0, realQty - ahQty)
         local avgCost = inv.avgCost or 0
+        local isFarmed = (avgCost == 0 and (inv.totalCost or 0) == 0)
         local breakEven = (avgCost > 0) and math.ceil(avgCost / (1 - cutRate)) or 0
         local livePrice = (st and st.realFloor and st.realFloor > 0) and st.realFloor or 0
         local netPnLPct = (avgCost > 0 and livePrice > 0) and ((((livePrice * (1 - cutRate)) - avgCost) / avgCost) * 100) or nil
@@ -680,8 +681,9 @@ function Advisor:Analyze(opts)
         local exit1, exit2 = 0, 0
         local listQty, holdQty = 0, realQty
         local targetROI1, targetROI2 = nil, nil
+        local marketTimingPct, marketTimingLabel, benchMed = nil, nil, 0
 
-        local rawMatLadderReady = isRaidCore and (not craftCost)
+        local rawMatLadderReady = (not isFarmed) and isRaidCore and (not craftCost)
             and netPnLPct and netPnLPct >= 0
             and st and st.med7 and st.med7 >= math.floor(math.max(livePrice, breakEven) * 1.18 + 0.5)
 
@@ -692,6 +694,103 @@ function Advisor:Analyze(opts)
             reason = "No recent AH price found — run a Full Scan before listing."
             shortWhy = "No recent scan"
             priority = 30
+        elseif isFarmed then
+            -- Farmed loot (0c cost basis): maximize gold via pure Market Timing (Live vs 3D/7D medians & order-book wall)
+            local med3 = (st and st.med3 and st.med3 > 0) and st.med3 or 0
+            local med7 = (st and st.med7 and st.med7 > 0) and st.med7 or 0
+            local vs3 = (med3 > 0) and (((livePrice - med3) / med3) * 100) or nil
+            local vs7 = (med7 > 0) and (((livePrice - med7) / med7) * 100) or nil
+            local bLabel = (vs3 ~= nil) and "3D" or "7D"
+            benchMed = (vs3 ~= nil) and med3 or med7
+            local vsBench = (vs3 ~= nil) and vs3 or vs7
+
+            local isSpike = (vs3 and vs3 >= 15 and (not vs7 or vs7 >= 8))
+                or (vs7 and vs7 >= 20 and (not vs3 or vs3 >= 8))
+                or (vsBench and vsBench >= 12 and st and st.d24q and st.d24q >= 60)
+            local isDip = (vs3 and vs3 <= -10)
+                or (vs7 and vs7 <= -12 and (not vs3 or vs3 < 5))
+
+            if isSpike then
+                tag = "SELL_NOW"
+                exit1 = math.max(1, livePrice - 1)
+                listQty = (realQty >= 10) and math.floor(realQty * 0.75 + 0.5) or realQty
+                holdQty = math.max(0, realQty - listQty)
+                marketTimingPct = vsBench or 0
+                marketTimingLabel = "vs " .. bLabel
+                actionShort = "SELL NOW @ " .. NS.FormatMoney(exit1, true)
+                actionDetail = string.format("Sell %d/%d into %s spike", listQty, realQty, NS.FormatSignedPct(marketTimingPct, 0))
+                reason = string.format(
+                    "Farmed spike: %s above %s median (%s) — sell into strength before undercuts hit!",
+                    NS.FormatSignedPct(marketTimingPct, 1),
+                    bLabel,
+                    NS.FormatMoney(benchMed, true)
+                )
+                shortWhy = string.format("Spike %s vs %s", NS.FormatSignedPct(marketTimingPct, 0), bLabel)
+                priority = 96
+            elseif isDip then
+                tag = "HOLD"
+                local use7 = (vs7 ~= nil and (vs3 == nil or vs7 < vs3))
+                local dipPct = use7 and vs7 or (vs3 or 0)
+                local dipLabel = use7 and "7D" or "3D"
+                local dipMed = use7 and med7 or med3
+                benchMed = dipMed
+                marketTimingPct = dipPct
+                marketTimingLabel = "vs " .. dipLabel
+                local rawRebound = math.max(med3, med7)
+                local reboundTarget = (rawRebound > 0) and math.min(rawRebound, math.floor(livePrice * 1.40 + 0.5)) or math.floor(livePrice * 1.15 + 0.5)
+                if reboundTarget <= livePrice then
+                    reboundTarget = math.max(livePrice + 1, math.floor(livePrice * 1.15 + 0.5))
+                end
+                exit1 = reboundTarget
+                listQty = 0
+                holdQty = realQty
+                actionShort = "HOLD -> Wait " .. NS.FormatMoney(reboundTarget, true)
+                actionDetail = "Target rebound: " .. NS.FormatMoney(reboundTarget, true)
+                reason = string.format(
+                    "Farmed dip: %s below %s median (%s) — hold for rebound (~%s) instead of dumping!",
+                    NS.FormatSignedPct(dipPct, 1),
+                    dipLabel,
+                    NS.FormatMoney(dipMed, true),
+                    NS.FormatMoney(reboundTarget, true)
+                )
+                shortWhy = (ahQty > 0) and "On AH · Dipped" or "Dipped · Don't Dump"
+                priority = 42
+            else
+                tag = "LADDER"
+                marketTimingPct = vsBench
+                marketTimingLabel = (vsBench ~= nil) and ("vs " .. bLabel) or "vs Now"
+                local wallTarget = (st and st.nextPrice and st.nextPrice > math.floor(livePrice * 1.04) and st.nextPrice <= math.floor(livePrice * 1.30))
+                    and (st.nextPrice - 1) or 0
+                local medTarget = (benchMed > 0) and math.floor(math.max(med3, med7) * 1.08 + 0.5) or 0
+                if wallTarget > 0 then
+                    exit1 = wallTarget
+                else
+                    local capTarget = math.min(medTarget, math.floor(livePrice * 1.25 + 0.5))
+                    exit1 = math.max(livePrice + 1, math.floor(livePrice * 1.10 + 0.5), capTarget)
+                end
+                exit2 = math.max(exit1 + 1, math.floor(exit1 * 1.12 + 0.5))
+                listQty = math.max(1, math.floor(realQty * 0.50 + 0.5))
+                local q1 = math.max(1, math.floor(listQty * 0.55 + 0.5))
+                local q2 = math.max(0, listQty - q1)
+                holdQty = math.max(0, realQty - listQty)
+                targetROI1 = ((exit1 - livePrice) / livePrice) * 100
+                targetROI2 = ((exit2 - livePrice) / livePrice) * 100
+                if q2 > 0 then
+                    actionShort = string.format("LADDER: %s / %s", NS.FormatMoney(exit1, true), NS.FormatMoney(exit2, true))
+                    actionDetail = string.format("24h: %d@%s · %d@%s · Hold %d", q1, NS.FormatMoney(exit1, true), q2, NS.FormatMoney(exit2, true), holdQty)
+                else
+                    actionShort = "LADDER @ " .. NS.FormatMoney(exit1, true)
+                    actionDetail = string.format("List %d @ %s (24h) · Hold %d", q1, NS.FormatMoney(exit1, true), holdQty)
+                end
+                shortWhy = (wallTarget > 0) and "Farmed · Wall Ladder" or "Farmed · 24h Ladder"
+                reason = string.format(
+                    "Farmed near median (%s) — ladder 50%% above floor (%s / %s) on 24h & hold half for raid spike.",
+                    NS.FormatMoney(benchMed > 0 and benchMed or livePrice, true),
+                    NS.FormatMoney(exit1, true),
+                    NS.FormatMoney(exit2, true)
+                )
+                priority = 74
+            end
         elseif craftCost and craftCost > 0 and livePrice >= math.floor(craftCost * 1.45) and (not netPnLPct or netPnLPct >= 10) then
             -- Blow-off top above craft cost (ONLY when actually in profit >= +10% net — never panic-sell underwater!)
             tag = "SELL_NOW"
@@ -818,30 +917,34 @@ function Advisor:Analyze(opts)
         end
 
         table.insert(holdingRows, {
-            kind         = "HOLDING",
-            tag          = tag,
-            itemID       = itemID,
-            name         = name,
-            icon         = icon,
-            quality      = quality,
-            qty          = realQty,
-            ahQty        = ahQty,
-            unlistedQty  = unlistedQty,
-            listQty      = listQty,
-            holdQty      = holdQty,
-            entryPrice   = avgCost,
-            livePrice    = livePrice,
-            breakEven    = breakEven,
-            exit1        = exit1,
-            exit2        = exit2,
-            netROI       = netPnLPct or 0,
-            targetROI1   = targetROI1,
-            targetROI2   = targetROI2,
-            actionShort  = actionShort,
-            actionDetail = actionDetail,
-            reason       = reason,
-            shortWhy     = shortWhy,
-            score        = priority + math.max(-20, math.min(50, netPnLPct or 0)),
+            kind              = "HOLDING",
+            tag               = tag,
+            itemID            = itemID,
+            name              = name,
+            icon              = icon,
+            quality           = quality,
+            qty               = realQty,
+            ahQty             = ahQty,
+            unlistedQty       = unlistedQty,
+            listQty           = listQty,
+            holdQty           = holdQty,
+            isFarmed          = isFarmed,
+            entryPrice        = avgCost,
+            livePrice         = livePrice,
+            breakEven         = breakEven,
+            benchMed          = benchMed,
+            marketTimingPct   = marketTimingPct,
+            marketTimingLabel = marketTimingLabel,
+            exit1             = exit1,
+            exit2             = exit2,
+            netROI            = netPnLPct or 0,
+            targetROI1        = targetROI1,
+            targetROI2        = targetROI2,
+            actionShort       = actionShort,
+            actionDetail      = actionDetail,
+            reason            = reason,
+            shortWhy          = shortWhy,
+            score             = priority + math.max(-20, math.min(50, (isFarmed and marketTimingPct) or netPnLPct or 0)),
         })
     end
 
@@ -1252,10 +1355,11 @@ function Advisor:BuildCopyableBrief(result)
     else
         for i = 1, math.min(12, #result.holdingRows) do
             local h = result.holdingRows[i]
+            local costLbl = h.isFarmed and "Farmed" or ("avg " .. NS.FormatMoney(h.entryPrice or 0, true))
             table.insert(lines, string.format(
-                "  - [%s] %s (x%d, avg %s, live %s) -> %s | %s",
+                "  - [%s] %s (x%d, %s, live %s) -> %s | %s",
                 h.tag, h.name, h.qty or 0,
-                NS.FormatMoney(h.entryPrice or 0, true),
+                costLbl,
                 NS.FormatMoney(h.livePrice or 0, true),
                 h.actionShort or "",
                 h.reason or ""

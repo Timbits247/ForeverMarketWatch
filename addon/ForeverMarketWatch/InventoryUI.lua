@@ -127,15 +127,15 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
         prevBtn = b
     end
 
-    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 156, 22, "Filter item...")
-    searchBox:SetPoint("LEFT", prevBtn, "RIGHT", 8, 0)
+    local searchBox, searchEB = NS.CreateEditBox(ctrlBar, 120, 22, "Filter item...")
+    searchBox:SetPoint("LEFT", prevBtn, "RIGHT", 6, 0)
     searchEB:HookScript("OnTextChanged", function(self)
         searchText = (self:GetText() or ""):lower():match("^%s*(.-)%s*$")
         frame:Refresh()
     end)
     searchEB:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
 
-    local checkUndercutBtn = NS.CreateButton(ctrlBar, "Undercuts", 78, 22, true)
+    local checkUndercutBtn = NS.CreateButton(ctrlBar, "Undercuts", 74, 22, true)
     checkUndercutBtn:SetPoint("RIGHT", ctrlBar, "RIGHT", -6, 0)
     checkUndercutBtn:SetScript("OnClick", function()
         stockFilter = "AUCTIONS"
@@ -145,7 +145,7 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
         frame:Refresh()
     end)
 
-    local syncBagsBtn = NS.CreateButton(ctrlBar, "Sync Stock", 78, 22, false)
+    local syncBagsBtn = NS.CreateButton(ctrlBar, "Sync Stock", 74, 22, false)
     syncBagsBtn:SetPoint("RIGHT", checkUndercutBtn, "LEFT", -4, 0)
     syncBagsBtn:SetScript("OnClick", function()
         local res = NS.DB:SyncStockWithBagsAndAH()
@@ -158,6 +158,31 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
             ))
         else
             NS.Print("Stock is already in sync with your current character's Bags, Bank, Active AH & Mailbox.")
+        end
+        frame:Refresh()
+    end)
+
+    local importBagsBtn = NS.CreateButton(ctrlBar, "Import Bags", 82, 22, false)
+    importBagsBtn:SetPoint("RIGHT", syncBagsBtn, "LEFT", -4, 0)
+    importBagsBtn:SetScript("OnClick", function()
+        local res = NS.DB:ImportFarmedFromBags()
+        if res and (res.importedItems or 0) > 0 then
+            local preview = {}
+            for i = 1, math.min(4, #(res.items or {})) do
+                local it = res.items[i]
+                table.insert(preview, string.format("%dx %s", it.qty or 0, it.name or "Item"))
+            end
+            local tail = (#(res.items or {}) > 4) and string.format(" (+%d more)", #res.items - 4) or ""
+            NS.Print(string.format(
+                "|cFF38D972Imported %d farmed unit(s) across %d commodity item(s):|r %s%s. Open |cFFFFD100Advisor -> Holdings|r for market-timing exit prices!",
+                res.importedUnits or 0,
+                res.importedItems or 0,
+                table.concat(preview, ", "),
+                tail
+            ))
+            stockFilter = "IN_STOCK"
+        else
+            NS.Print("No new untracked trade goods found in your bags or active AH listings.")
         end
         frame:Refresh()
     end)
@@ -605,7 +630,7 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
             elseif sortCol == "pnl" then
                 av, bv = a.unrealPnL or a.realizedProfit or -999999999, b.unrealPnL or b.realizedProfit or -999999999
             else
-                av, bv = a.totalCost, b.totalCost
+                av, bv = math.max(a.totalCost or 0, a.netValue or 0), math.max(b.totalCost or 0, b.netValue or 0)
             end
             if av ~= bv then
                 if sortAsc then return av < bv else return av > bv end
@@ -684,13 +709,14 @@ function InventoryUI.Create(parent, onOpenItem, onEditItem, onOpenCharGroups)
                 row.bagTxt:SetText(d.physTotal > 0 and ("|cFF8A7E6B" .. tostring(d.physTotal) .. " real|r") or "")
             end
 
-            row.costTxt:SetText(d.avgCost > 0 and NS.FormatMoney(d.avgCost, true) or "--")
-            row.beTxt:SetText(d.breakEven > 0 and ("|cFFFFCC33" .. NS.FormatMoney(d.breakEven, true) .. "|r") or "--")
+            local isFarmedRow = (d.qty > 0 and (d.avgCost or 0) == 0 and (d.totalCost or 0) == 0)
+            row.costTxt:SetText(d.avgCost > 0 and NS.FormatMoney(d.avgCost, true) or (isFarmedRow and "|cFF38D972Farmed|r" or "--"))
+            row.beTxt:SetText(d.breakEven > 0 and ("|cFFFFCC33" .. NS.FormatMoney(d.breakEven, true) .. "|r") or (isFarmedRow and "|cFF8A7E6B0c|r" or "--"))
             row.mktTxt:SetText(d.mktPrice and NS.FormatMoney(d.mktPrice, true) or "|cFF8A7E6B--|r")
 
             if d.qty > 0 and d.unrealPnL ~= nil then
                 row.pnlTxt:SetText(NS.FormatSignedMoney(d.unrealPnL, true))
-                row.pnlPctTxt:SetText(d.unrealPct and NS.FormatSignedPct(d.unrealPct, 1) or "")
+                row.pnlPctTxt:SetText(d.unrealPct and NS.FormatSignedPct(d.unrealPct, 1) or (isFarmedRow and "|cFF38D972Farmed|r" or ""))
             elseif d.qty <= 0 then
                 row.pnlTxt:SetText(NS.FormatSignedMoney(d.realizedProfit, true))
                 row.pnlPctTxt:SetText("|cFF998C78Booked|r")

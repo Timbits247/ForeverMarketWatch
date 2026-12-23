@@ -1272,6 +1272,93 @@ function NS.RunSelfTests()
         AssertTrue("Passive compaction preserves rolled-up daily summary for 5D-old point", passiveHist.daily[NS.DayKeyFromTimestamp(baseNow - (5 * 86400))] ~= nil)
         AssertTrue("Stale >2h orderBook.tiers pruned to cut Lua GC load", passiveHist.orderBook.tiers == nil)
         AssertEq("OrderBook wall summary preserved after tier prune", passiveHist.orderBook.wallQty, 20)
+
+        -- 31. v2.13.0 Farmed Bag Import + Market-Timing Advisor (SELL_NOW / HOLD / LADDER)
+        local farmMkt = {
+            lastFullScan = baseNow,
+            history = {
+                [13467] = { -- Icecap: spiked +44% above 3D median -> SELL_NOW
+                    name = "Icecap", lastScan = baseNow,
+                    intraday = MakePtsV211(20, 1320, 1900, 3000, 4000),
+                },
+                [13468] = { -- Black Lotus: dipped -15% below 3D/7D median -> HOLD
+                    name = "Black Lotus", lastScan = baseNow,
+                    intraday = MakePtsV211(20, 84000, 71000, 1200, 1500),
+                },
+                [12359] = { -- Thorium Bar: near median (-2%) with wall gap to 19s 92c -> LADDER
+                    name = "Thorium Bar", lastScan = baseNow,
+                    intraday = MakePtsV211(20, 1850, 1807, 8000, 8500),
+                    orderBook = { updatedAt = baseNow, tiers = { { 1807, 400 }, { 1992, 600 } }, wallQty = 400, wallCost = 722800, nextPrice = 1992 },
+                },
+            },
+            investments = {
+                [7078] = { -- Pre-existing bought Essence of Fire (10u @ 1g)
+                    qty = 10, avgCost = 10000, totalCost = 100000, realizedProfit = 0, holder = "Investor Altman",
+                    byChar = { ["Investor Altman"] = { qty = 10, avgCost = 10000, totalCost = 100000, realizedProfit = 0 } },
+                    byCategory = { FLIP = { qty = 10, totalCost = 100000, avgCost = 10000 }, SHUFFLE = { qty = 0, totalCost = 0, avgCost = 0 } },
+                },
+            },
+            ledger = {},
+            charInventory = {},
+            ownedAuctions = {},
+            charGold = { ["Investor Altman"] = { current = 800000 } },
+            charGroups = {},
+        }
+
+        local impRes = NS.DB:ImportFarmedFromBags({
+            marketOverride = farmMkt,
+            character      = "Investor Altman",
+            bagItemsOverride = {
+                [13467] = { qty = 180, classID = 7, quality = 1, maxStack = 20, name = "Icecap" },
+                [13468] = { qty = 1,   classID = 7, quality = 2, maxStack = 20, name = "Black Lotus" },
+                [12359] = { qty = 140, classID = 7, quality = 1, maxStack = 20, name = "Thorium Bar" },
+                [7078]  = { qty = 15,  classID = 7, quality = 2, maxStack = 20, name = "Essence of Fire" }, -- 10 bought + 5 farmed delta
+                [6948]  = { qty = 1,   classID = 15, quality = 1, maxStack = 1, isBound = true, name = "Hearthstone" },
+                [99999] = { qty = 5,   classID = 7, quality = 0, maxStack = 20, name = "Grey Trash" },
+                [88888] = { qty = 1,   classID = 4, quality = 3, maxStack = 1,  isBound = true, name = "Bound Plate" },
+            },
+        })
+        AssertEq("ImportFarmedFromBags imports 4 eligible commodity items (skips Hearthstone/grey/bound)", impRes.importedItems, 4)
+        AssertEq("ImportFarmedFromBags imports exact delta units (180+1+140+5 = 326)", impRes.importedUnits, 326)
+        AssertEq("Imported Icecap has 0c Farmed avgCost", farmMkt.investments[13467].avgCost, 0)
+        AssertEq("Imported Icecap tracks 180u in FARMED category", farmMkt.investments[13467].byCategory.FARMED.qty, 180)
+        AssertEq("Essence of Fire preserves 10 bought FLIP + adds 5 FARMED delta", farmMkt.investments[7078].qty, 15)
+        AssertEq("Essence of Fire preserves original 10g bought totalCost", farmMkt.investments[7078].totalCost, 100000)
+        AssertEq("Essence of Fire records 5u in FARMED category", farmMkt.investments[7078].byCategory.FARMED.qty, 5)
+        AssertTrue("Grey Trash skipped by ImportFarmedFromBags", farmMkt.investments[99999] == nil)
+        AssertTrue("Bound Plate skipped by ImportFarmedFromBags", farmMkt.investments[88888] == nil)
+
+        -- Re-running import with same bags imports 0 duplicates
+        local impAgain = NS.DB:ImportFarmedFromBags({
+            marketOverride = farmMkt,
+            character      = "Investor Altman",
+            bagItemsOverride = {
+                [13467] = { qty = 180, classID = 7, quality = 1, maxStack = 20, name = "Icecap" },
+            },
+        })
+        AssertEq("Re-importing same farmed bags creates 0 duplicates", impAgain.importedItems, 0)
+
+        -- Advisor evaluates Farmed holdings by Market Timing (SELL_NOW / HOLD / LADDER)
+        local farmAdv = NS.Advisor:Analyze({
+            marketOverride = farmMkt,
+            nowOverride    = baseNow,
+            charFilter     = "CHAR:Investor Altman",
+            cashOverride   = 800000,
+        })
+        local hById = {}
+        for hi = 1, #(farmAdv.holdingRows or {}) do
+            hById[farmAdv.holdingRows[hi].itemID] = farmAdv.holdingRows[hi]
+        end
+        AssertTrue("Farmed Icecap (+44% spike) -> SELL_NOW", hById[13467] ~= nil and hById[13467].tag == "SELL_NOW" and hById[13467].isFarmed == true)
+        AssertTrue("Farmed Black Lotus (-15% dip) -> HOLD above live", hById[13468] ~= nil and hById[13468].tag == "HOLD" and (hById[13468].exit1 or 0) > 71000)
+        AssertTrue("Farmed Thorium Bar (near med + wall) -> LADDER under wall", hById[12359] ~= nil and hById[12359].tag == "LADDER" and hById[12359].exit1 == 1991)
+
+        -- Selling farmed Icecap books 100% net proceeds as FARMED profit with 0 costBasis
+        local okSale, saleRec = NS.DB:RecordLedgerSale(13467, 20, 38000, 1900, { character = "Investor Altman", ts = baseNow }, farmMkt)
+        AssertTrue("Selling imported farmed Icecap succeeds", okSale == true and saleRec ~= nil)
+        AssertEq("Farmed Icecap sale categorized as FARMED", saleRec and saleRec.category, "FARMED")
+        AssertEq("Farmed Icecap sale has 0c costBasis", saleRec and saleRec.costBasis, 0)
+        AssertEq("Farmed Icecap remaining qty decremented 180 -> 160", farmMkt.investments[13467].qty, 160)
     end
 
     NS.DB:DeleteCharacterGroup("_TestGroup_")

@@ -530,23 +530,37 @@ function AdvisorUI.Create(parent, onOpenItem)
                 row.subTxt:SetText(locSub)
 
                 local function FormatTargetROI()
+                    local suffix = d.isFarmed and " vs Now" or " tgt"
                     if d.targetROI1 and d.targetROI2 and math.floor(d.targetROI2 + 0.5) > math.floor(d.targetROI1 + 0.5) then
                         local r1 = math.floor(d.targetROI1 + 0.5)
                         local r2 = math.floor(d.targetROI2 + 0.5)
-                        return string.format("|cFF22EB70+%d%%..+%d%% tgt|r", math.max(0, r1), math.max(0, r2))
+                        return string.format("|cFF22EB70+%d%%..+%d%%%s|r", math.max(0, r1), math.max(0, r2), suffix)
                     elseif d.targetROI1 then
                         local r1 = math.floor(d.targetROI1 + 0.5)
-                        return string.format("|cFF22EB70+%d%% tgt|r", math.max(0, r1))
+                        return string.format("|cFF22EB70+%d%%%s|r", math.max(0, r1), suffix)
                     end
                     return NS.FormatSignedPct(d.netROI or 0, 0) .. " net"
+                end
+
+                local function FormatTimingPct()
+                    if d.marketTimingPct ~= nil then
+                        return NS.FormatSignedPct(d.marketTimingPct, 0) .. " " .. (d.marketTimingLabel or "vs Med")
+                    end
+                    return "|cFF38D972Farmed|r"
                 end
 
                 if d.tag == "SELL_NOW" then
                     row.qtyTop:SetText("|cFFF55954Sell " .. tostring(d.listQty or d.qty or 0) .. "|r")
                     row.qtySub:SetText((d.holdQty or 0) > 0 and ("Hold " .. tostring(d.holdQty)) or "Sell All")
                     row.priceTop:SetText("|cFFF55954@ " .. NS.FormatMoney(d.exit1 or d.livePrice or 0, true) .. "|r")
-                    row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true))
-                    row.roiTxt:SetText(NS.FormatSignedPct(d.netROI or 0, 0) .. " net")
+                    if d.isFarmed then
+                        local medStr = (d.benchMed and d.benchMed > 0) and (" · Med " .. NS.FormatMoney(d.benchMed, true)) or ""
+                        row.priceSub:SetText("Farmed" .. medStr)
+                        row.roiTxt:SetText(FormatTimingPct())
+                    else
+                        row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true))
+                        row.roiTxt:SetText(NS.FormatSignedPct(d.netROI or 0, 0) .. " net")
+                    end
                 elseif d.tag == "LISTED" then
                     row.qtyTop:SetText("|cFF52E0FFOn AH " .. tostring(ahCount) .. "|r")
                     row.qtySub:SetText((d.holdQty or 0) > 0 and ("Hold " .. tostring(d.holdQty)) or "All Listed")
@@ -554,7 +568,11 @@ function AdvisorUI.Create(parent, onOpenItem)
                         and (NS.FormatMoney(d.exit1, true) .. " / " .. NS.FormatMoney(d.exit2, true))
                         or NS.FormatMoney(d.exit1 or 0, true)
                     row.priceTop:SetText("|cFF52E0FF" .. exitStr .. "|r")
-                    row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true) .. " · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                    if d.isFarmed then
+                        row.priceSub:SetText("Farmed · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                    else
+                        row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true) .. " · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                    end
                     row.roiTxt:SetText(FormatTargetROI())
                 elseif d.tag == "LADDER" then
                     row.qtyTop:SetText((ahCount > 0) and ("|cFF38D972List +" .. tostring(d.listQty or 0) .. "|r") or ("|cFF38D972List " .. tostring(d.listQty or 0) .. "|r"))
@@ -563,14 +581,24 @@ function AdvisorUI.Create(parent, onOpenItem)
                         and (NS.FormatMoney(d.exit1, true) .. " / " .. NS.FormatMoney(d.exit2, true))
                         or NS.FormatMoney(d.exit1 or 0, true)
                     row.priceTop:SetText("|cFF38D972" .. exitStr .. "|r")
-                    row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true) .. " · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                    if d.isFarmed then
+                        row.priceSub:SetText("Farmed · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                    else
+                        row.priceSub:SetText("Avg " .. NS.FormatMoney(d.entryPrice or 0, true) .. " · Now " .. NS.FormatMoney(d.livePrice or 0, true))
+                    end
                     row.roiTxt:SetText(FormatTargetROI())
                 else
                     row.qtyTop:SetText("|cFFC9B99Bx" .. tostring(d.qty or 0) .. "|r")
                     row.qtySub:SetText((ahCount > 0) and ("AH " .. tostring(ahCount) .. " · Hold") or "Hold")
-                    row.priceTop:SetText("BE " .. NS.FormatMoney(d.breakEven or 0, true))
-                    row.priceSub:SetText("Now " .. ((d.livePrice and d.livePrice > 0) and NS.FormatMoney(d.livePrice, true) or "--"))
-                    row.roiTxt:SetText(NS.FormatSignedPct(d.netROI or 0, 0) .. " net")
+                    if d.isFarmed then
+                        row.priceTop:SetText((d.exit1 and d.exit1 > 0) and ("Wait " .. NS.FormatMoney(d.exit1, true)) or "Wait Scan")
+                        row.priceSub:SetText("Farmed · Now " .. ((d.livePrice and d.livePrice > 0) and NS.FormatMoney(d.livePrice, true) or "--"))
+                        row.roiTxt:SetText(FormatTimingPct())
+                    else
+                        row.priceTop:SetText("BE " .. NS.FormatMoney(d.breakEven or 0, true))
+                        row.priceSub:SetText("Now " .. ((d.livePrice and d.livePrice > 0) and NS.FormatMoney(d.livePrice, true) or "--"))
+                        row.roiTxt:SetText(NS.FormatSignedPct(d.netROI or 0, 0) .. " net")
+                    end
                 end
 
                 row.whyTxt:SetText(d.shortWhy or "")
