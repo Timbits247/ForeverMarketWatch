@@ -2,9 +2,9 @@
   "addonName": "ForeverMarketWatch",
   "addonVersion": "2.12.2",
   "addonHash": "91ea456cf3a50967",
-  "feedSyncedAt": 1797983902,
-  "feedHash": "c84aee77bfd5bcab",
-  "generatedAt": 1797983911,
+  "feedSyncedAt": 1797989821,
+  "feedHash": "51c5d279c801526d",
+  "generatedAt": 1797989829,
   "files": [
     "Advisor.lua",
     "AdvisorUI.lua",
